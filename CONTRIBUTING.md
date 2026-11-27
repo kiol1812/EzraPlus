@@ -1,99 +1,43 @@
-# Environment Setup
+# Contributing
 
-## Version of Tools
+## Environment
 
-| Item    | Version |
-| ------- | ------- |
-| typst   | 0.14.2  |
-| node.js | 24.13.1 |
-| python  | 3.11.2  |
-
-<!-- 到時候開發的時候要先確定要使用的 versions ，然後先在 setup 分支更新 Docs-->
-
-## Requirements
-
-Please install `pre-commit` and formatters before making any commit.
-
-1. Python
+| Item   | Version |
+| ------ | ------- |
+| Python | 3.11    |
+| uv     | latest  |
 
 ```sh
 uv sync
-```
-
-2. Node.js
-
-```sh
-npm install
-```
-
-3. Pre-commit
-
-```sh
 uv run pre-commit install
 ```
 
-```sh
-uv run pre-commit clean
-uv run pre-commit autoupdate
-uv run pre-commit run --all-files
-```
+Development happens on a laptop; the lab server clones the repository and runs it against the local GPU. Keep anything machine-specific (model names, endpoints, paths, tokens) in environment variables, never in the code.
 
 ## Formatters
 
-> [!TIP]
-> We highly recommend enabling auto-format on save in your editor (e.g. Neovim with `conform.nvim`).
+Python is formatted with `isort` and `black`; Markdown, JSON and CSS with `prettier`. Enabling format-on-save in your editor (e.g. `conform.nvim`) is recommended.
 
-1. Python: Using `Isort` and `Black`.
-2. React: Using `Prettier`.
-3. Markdown: Using `Prettier`.
-4. Typst: Using `Typstyle`.
+Run all hooks manually:
 
-# Commit Workflow
-
-To maintain code quality, we strictly enforce formatting via `pre-commit`.
-
-> [!IMPORTANT]
-> Ensure you have executed `pre-commit install` locally.
-
-When you run `git commit`, the system will automatically check your changed files:
-
-- If the check fails, Review the error message. In most cases, the tools will fix the formatting for you. Simply `git add` the upadted files and commit again.
-- Do not use `--no-verify`. Commits that bypass local hooks will be rejected by the GitHub Actions CI process.
-
-# Pull Request Rules
-
-- Please complete the checklist in `pull_request_template.md` when opening a PR. It'll ask you when you opening any PR.
-- Ensure all CI checks are passing (indicated by a green tick) before requesting a review.
-
-# Troubleshooting
-
-## Windows Encoding Issue (`UnicodeDecodeError`)
-
-If you are using Windows and encounter a `UnicodeDecodeError: 'cp950' codec can't decode...` when running `pre-commit` or `pre-commit autoupdate`, it is due to a mismatch between the Windows system locale (CP950) and the UTF-8 encoding used by Python/Git.
-
-### Solution: Enable Python UTF-8 Mode
-
-You can fix this by forcing Python to use UTF-8 mode.
-
-#### **Temporary Fix (Current Session)**
-
-In your terminal (PowerShell), run:
-
-```powershell
-$env:PYTHONUTF8 = 1
+```sh
 uv run pre-commit run --all-files
 ```
 
-### Permanent Fix (Recommended)
+Refresh hook versions:
 
-To avoid setting this every time, add it to your System Environment Variables:
+```sh
+uv run pre-commit autoupdate
+```
 
-1. Open the Start Menu, search for "Edit the system environment variables", and press Enter.
-2. Click the Environment Variables button.
-3. Under User variables, click New.
-4. Variable name: PYTHONUTF8
-5. Variable value: 1
-6. Click `OK` and restart your terminal or Neovim.
+## Commit Workflow
 
-> [!TIP]
-> Alternatively, you can run chcp 65001 in your terminal to switch the active code page to UTF-8 before running git commands.
+`pre-commit` runs on every `git commit`. If a hook fails, it usually fixes the files itself; `git add` them and commit again. Do not use `--no-verify`; CI runs the same hooks and will reject the change.
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `refactor:`, `docs:`, ...).
+
+## Pull Requests
+
+- Fill in the checklist in `.github/pull_request_template.md`.
+- Make sure CI passes before requesting a review.
+- Update `README.md` / `docs/design.md` when behaviour or architecture changes.

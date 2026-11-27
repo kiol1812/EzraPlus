@@ -1,79 +1,70 @@
-# Ezra
+# EzraPlus
 
-Ezra is a **RAG (Retrieval-Augmented Generation) QA System** designed for intelligent document-based question answering. It leverages Ollama for local LLM inference and Hugging Face for embedding and generation models.
+EzraPlus is a **QA / coding agent for the Lab 708 server**. It answers questions about the lab environment (accounts, remote desktop, Gitea Actions, `uv` workflow, resource policy) and works alongside users in their own workspace, in the style of Claude Code.
+
+> [!NOTE]
+> This project started as a document-based RAG QA system (Ezra) and is being reworked. The current code still reflects the RAG version: a FastAPI web UI backed by an Ollama model, ChromaDB, and BM25 hybrid retrieval. See [`docs/design.md`](docs/design.md) for the target architecture and roadmap.
+
+## Target Environment
+
+| Item     | Lab server                                  | Development              |
+| -------- | ------------------------------------------- | ------------------------ |
+| OS       | Arch Linux (Hyprland local, XFCE over RDP)  | Arch Linux               |
+| GPU      | NVIDIA RTX 5090 (32 GB)                     | Laptop GPU or none       |
+| Model    | Local weights served on the lab machine     | Small local / remote one |
+| Accounts | Multiple Linux users, shared `user` account | Single user              |
 
 ## Prerequisites
 
-Before getting started, ensure you have the following installed on your system:
-
 - **Python 3.11+**
-- **uv** (A fast Python package installer and resolver)
-- **Ollama** (If running local models)
+- **uv**
+- **Ollama**, with the model pulled from Hugging Face:
+  ```shell
+  ollama pull hf.co/unsloth/gemma-4-12b-it-GGUF:Q4_K_M   # laptop
+  ollama pull hf.co/unsloth/gemma-4-12b-it-GGUF:Q8_0     # lab server
+  ```
 
 ## Setup
 
-Clone the repository and install the dependencies using `uv`:
-
 ```shell
-git clone https://github.com/kiol1812-playground/Ezra.git
-cd Ezra
-
-# Sync dependencies and create a virtual environment
+git clone git@github.com:kiol1812/EzraPlus.git
+cd EzraPlus
 uv sync
 ```
 
-## Environment Configuration (Optional)
+## Configuration
 
-If you are using Arch Linux (or any system running the Fish shell), you can configure your environment variables using the following commands:
+Environment variables (fish):
 
 ```shell
-# Set variables globally and export them
 set -Ux HF_TOKEN "your_hugging_face_access_token"
-set -Ux OLLAMA_MODEL "the_model_you_want_to_run"
+set -Ux OLLAMA_MODEL "model_name"
+set -Ux OLLAMA_BASE_URL "http://127.0.0.1:11434"   # optional
 ```
 
-Note on Fish Shell Flags:
-
-- `Ux` (Universal & Export): Sets a universal variable that persists across shell restarts and is exported to child processes.
-
-- `gx` (Global & Export): Sets a global variable valid for the current shell session only, but still exported to child processes.
+`-Ux` sets a universal, exported variable that persists across shell restarts; use `-gx` for the current session only.
 
 ## Usage
 
-### Launching the GUI
-
-To start the main graphical user interface, run:
+Start the web UI (chat at `/`, knowledge base editor at `/editor`):
 
 ```shell
 uv run python main.py
 ```
 
-### Running Evaluation Experiments
+## Project Layout
 
-To execute the evaluation scripts and benchmarks, use:
-
-```shell
-uv run python -m experiments.run_eval
 ```
-
-### Running Analysis
-
-To execute the analysis scripts, use:
-
-```shell
-uv run python -m experiments.analysis.analysis[\d]
+main.py             FastAPI app: upload, chat streaming, knowledge base clear
+pages/              Web UI (chat, editor)
+src/agent/
+  basic_agent.py    LangChain agent wrapper (Ollama)
+  parser.py         PDF parsing (pymupdf4llm)
+  chunkers.py       Plain text / article-based chunkers
+  storage.py        ChromaDB dense + BM25 sparse retrieval
+docs/design.md      Target architecture, constraints, roadmap
 ```
 
 ## Development
 
-This project uses pre-commit hooks to maintain code quality and formatting standards.
-
-To set up the git hook scripts and run them against your files:
-
-```shell
-# Install the Git hook scripts
-uv run pre-commit install
-
-# Run checks against all files manually
-uv run pre-commit run --all-files
-```
+See [`CONTRIBUTING.md`](CONTRIBUTING.md).
