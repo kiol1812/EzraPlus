@@ -16,6 +16,7 @@ from rich.panel import Panel
 from rich.status import Status
 from rich.syntax import Syntax
 
+from ezra import labenv
 from ezra.agent import Agent, build_system_prompt
 from ezra.agent.permissions import Approval, Choice, Permissions
 from ezra.agent.settings import load_settings, project_root
@@ -256,6 +257,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    labenv.apply_defaults()
     console = Console()
     root = project_root()
     settings = load_settings(root)

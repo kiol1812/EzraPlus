@@ -9,12 +9,13 @@ from typing import Dict, List, Optional, Tuple
 
 import openai
 
+from ezra import labenv
 from ezra.gpu import GpuGate
 from ezra.llm import LLMClient
 
 from .documents import Chunk, iter_documents, load_chunks
 
-INDEX_VERSION = 1
+INDEX_VERSION = 2
 # Weight of the dense score after min-max normalising both signals; tuned with
 # evals/retrieval.py, where dense retrieval clearly beats bigram BM25.
 DENSE_WEIGHT = 0.8
@@ -124,8 +125,10 @@ class KnowledgeBase:
     def model(self) -> str:
         return self.llm.config.embedding_model
 
-    def fingerprint(self) -> Dict[str, float]:
-        return {str(p): p.stat().st_mtime for p in iter_documents(self.paths)}
+    def fingerprint(self) -> Dict[str, object]:
+        """Source files and the lab.env values substituted into them."""
+        files = {str(p): p.stat().st_mtime for p in iter_documents(self.paths)}
+        return {"files": files, "lab_env": labenv.digest(labenv.load())}
 
     def ensure_loaded(self) -> None:
         if self._bm25 is None:
@@ -151,7 +154,7 @@ class KnowledgeBase:
         return True
 
     def build(self) -> None:
-        self.chunks = load_chunks(self.paths)
+        self.chunks = load_chunks(self.paths, labenv.load())
         self.vectors = self._embed_chunks()
         self._bm25 = None
         data = {

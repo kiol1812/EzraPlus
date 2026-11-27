@@ -96,7 +96,8 @@ Rules live in `~/.config/ezra/settings.json` (user) and `<project>/.ezra/setting
 ### Knowledge base: hybrid retrieval over the lab docs
 
 - **Sources**: `EZRA_KNOWLEDGE_PATHS` points at the docs directly (on the lab machine, a shared clone of the Lab Server docs), so the docs and the agent evolve independently. `.md` and `.typ` files are split by heading into chunks of at most 1200 characters, within embeddinggemma's 2048-token context. Typst preambles and files without headings are skipped.
-- **Redaction**: values after password-like keywords are replaced with `[REDACTED]` at index time.
+- **Substitution**: `${VAR}` placeholders for `lab.env` keys (and the derived `GITEA_URL`, `WANDB_URL`, `STATUS_URL`) are replaced at index time, so an address change means editing `lab.env`, not the docs. The `lab.env` values are part of the index fingerprint.
+- **Redaction**: values after password-like keywords are replaced with `[REDACTED]` at index time, after substitution.
 - **Sparse**: BM25 over character bigrams for CJK and whole words for Latin text. No tokenizer dependency; jieba's simplified-Chinese dictionary was dropped.
 - **Dense**: `embeddinggemma` (Google, 308M parameters) served by Ollama through `/v1/embeddings`, so clients need no torch. It replaces `multilingual-e5-large`, which also had to load in every user's process.
 - **Fusion**: min-max normalise both score lists and take 0.8 × dense + 0.2 × sparse. On the 12-query set in `evals/retrieval.py` (2026-11-27) this scores hit@1 12/12, the same as dense alone, against 5/12 for BM25. Reciprocal rank fusion scored 8/12 at any k, because it weights the much weaker BM25 ranking equally on this small corpus. Re-tune the weight with that evaluation as the docs grow.
@@ -129,7 +130,7 @@ Real experiments go through Gitea Actions, whose runner (`capacity: 1`) is the q
 5. GPU lease, first version: contract in `docs/gpu-lease.md`, client-side check, reference writer. (done; superseded by 6A)
 6. Lab resource management (see [Lab resource management](#lab-resource-management-actions-first-leases-everywhere)):
    - A. Leases on `flock`, stdlib-only `gpu-lease` writer usable inside job containers, waiting for headroom after taking the lease. (done)
-   - B. `/etc/lab/lab.env` loader and template, `${VAR}` substitution in the knowledge base.
+   - B. `/etc/lab/lab.env` loader and template, `${VAR}` substitution in the knowledge base, `EZRA_*` lab-wide defaults. (done)
    - C. `lab-status` service: resource page, JSON API, SQLite history and event log, Ollama unloading, stale lease cleanup, optional Gitea Actions queue.
    - D. `uv` / `python` wrappers on the host.
    - E. Ezra integration: `gpu_status` tool, page link in GPU-busy messages, system prompt guidance (training goes through Gitea Actions).

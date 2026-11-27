@@ -2,7 +2,9 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
+
+from ezra import labenv
 
 SUFFIXES = {".typ", ".md"}
 MAX_CHUNK_CHARS = 1200
@@ -97,10 +99,14 @@ def split_text(text: str, limit: int = MAX_CHUNK_CHARS) -> List[str]:
     return pieces
 
 
-def load_chunks(paths: List[Path]) -> List[Chunk]:
+def load_chunks(
+    paths: List[Path], variables: Optional[Dict[str, str]] = None
+) -> List[Chunk]:
+    """Chunks of every document, with ${VAR} replaced from lab.env, then redacted."""
     chunks: List[Chunk] = []
     for path in iter_documents(paths):
-        text = redact(path.read_text(encoding="utf-8", errors="replace"))
+        text = path.read_text(encoding="utf-8", errors="replace")
+        text = redact(labenv.substitute(text, variables or {}))
         sections = parse_sections(path, text)
         # Typst files without headings are templates, packages or slides.
         if path.suffix == ".typ" and not any(titles for titles, _ in sections):

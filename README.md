@@ -35,6 +35,8 @@ uv sync
 
 ## Configuration
 
+On the lab machine, `/etc/lab/lab.env` (template: [`deploy/lab.env.example`](deploy/lab.env.example)) is the single source for the lab address and ports, and its `EZRA_*` entries are every member's defaults, so members normally configure nothing. Your own environment variables override it; `LAB_ENV_FILE` points Ezra at another file.
+
 The model backend is any OpenAI-compatible endpoint, configured with environment variables (fish):
 
 ```shell
@@ -107,6 +109,8 @@ Input history is kept in `~/.local/state/ezra/`.
 ### Lab documentation search
 
 `search_lab_docs` combines BM25 over character bigrams with embeddinggemma vectors (0.8 dense, 0.2 keyword after normalising each). The index is rebuilt automatically when a source file changes or the embedding model changes; `uv run ezra --index` rebuilds it by hand. If the embedding model is unavailable, search falls back to keywords only and says so.
+
+Lab docs may use `${LAB_HOST}`, `${GITEA_URL}`, `${WANDB_URL}`, `${STATUS_URL}` or any other `lab.env` key; they are replaced at index time, and the index is rebuilt when `lab.env` changes. Other `${...}` text, such as `${{ inputs.epochs }}` in workflows, is left alone.
 
 Values after password-like keywords (`密碼：`, `password=`, `token:`, `api key:` ...) are replaced with `[REDACTED]` before indexing. This is a safety net; keep secrets out of the docs in the first place.
 

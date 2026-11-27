@@ -12,3 +12,6 @@ __pycache__/
 *.py.class
 
 .DS_Store
+
+# Local test material for deployment and lab docs (not versioned)
+local/
