@@ -10,7 +10,7 @@ from fastapi import FastAPI, File, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 
 from src.agent import (
-    LangChainAgentManager,
+    ChatAgent,
     Parser,
     Plain_text_chunker,
     RetrievalManager,
@@ -21,8 +21,8 @@ from src.agent import (
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 啟動階段...
-    app.state.agent_manager = LangChainAgentManager()
-    app.state.agent_manager.warnup()
+    app.state.agent_manager = ChatAgent()
+    app.state.agent_manager.warmup()
 
     app.state.retrieval_manager = RetrievalManager()
 
@@ -54,7 +54,7 @@ async def lifespan(app: FastAPI):
     print("[Shutdown] Closed.")
 
 
-app = FastAPI(title="LangChain Agent Web UI", lifespan=lifespan)
+app = FastAPI(title="Ezra Web UI", lifespan=lifespan)
 
 
 @app.get("/")

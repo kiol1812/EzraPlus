@@ -34,15 +34,21 @@ uv sync
 
 ## Configuration
 
-Environment variables (fish):
+The model backend is any OpenAI-compatible endpoint, configured with environment variables (fish):
 
 ```shell
-set -Ux HF_TOKEN "your_hugging_face_access_token"
-set -Ux OLLAMA_MODEL "model_name"
-set -Ux OLLAMA_BASE_URL "http://127.0.0.1:11434"   # optional
+set -Ux EZRA_BASE_URL "http://127.0.0.1:11434/v1"                 # default: local Ollama
+set -Ux EZRA_MODEL "hf.co/unsloth/gemma-4-12b-it-GGUF:Q8_0"       # default: the Q4_K_M quant
+set -Ux HF_TOKEN "your_hugging_face_access_token"                 # embedding model download
 ```
 
-`-Ux` sets a universal, exported variable that persists across shell restarts; use `-gx` for the current session only.
+`-Ux` sets a universal, exported variable that persists across shell restarts; use `-gx` for the current session only. `EZRA_API_KEY` and `EZRA_TEMPERATURE` are also read, defaulting to `ollama` and `0`.
+
+Check that the backend works (plain reply, streaming, tool call):
+
+```shell
+uv run python -m src.llm
+```
 
 ## Usage
 
@@ -57,8 +63,9 @@ uv run python main.py
 ```
 main.py             FastAPI app: upload, chat streaming, knowledge base clear
 pages/              Web UI (chat, editor)
+src/llm/            OpenAI-compatible client, env config, smoke test
 src/agent/
-  basic_agent.py    LangChain agent wrapper (Ollama)
+  basic_agent.py    Multi-turn chat agent used by the web UI
   parser.py         PDF parsing (pymupdf4llm)
   chunkers.py       Plain text / article-based chunkers
   storage.py        ChromaDB dense + BM25 sparse retrieval

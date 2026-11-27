@@ -20,7 +20,7 @@ from transformers import (
     BitsAndBytesConfig,
 )
 
-from .basic_agent import LangChainAgentManager
+from .basic_agent import ChatAgent
 
 # NOTE 加上 layout 可以處理 header 和 footer，但是處理 table 會把合併儲存格的內容拆開來，導致表格亂掉
 # NOTE 所以就視情況決定要不要加上 layout，之後可以實驗看看哪個比較好
@@ -36,7 +36,7 @@ img_output_dir = tmp_dir / "imgs"
 
 class Parser:
     def __init__(self):
-        self.agent = LangChainAgentManager()
+        self.agent = ChatAgent()
 
     def _pdf2markdown(self, doc: str, img_output_dir: str) -> str:
         md_text = pymupdf4llm.to_markdown(
@@ -54,17 +54,14 @@ class Parser:
         )
         return md_text
 
-    def _get_description_for_img(
-        self, img_path, context: str = "無", thread_id: str = "default-thread"
-    ) -> str:
+    def _get_description_for_img(self, img_path, context: str = "無") -> str:
         response = self.agent.get_img_caption(
             question=f"原圖片上下文：\n{context}\n請分析並簡短描述圖片內容，回覆內容僅須描述即可，不須包含任何問候或詢問句。".strip(),
             img_path_or_url=img_path,
-            thread_id=thread_id,
         )
         return response
 
-    def parse(self, files, contexts, thread_id: str = "default-thread") -> List[str]:
+    def parse(self, files, contexts) -> List[str]:
         if not files:
             return "Please upload file first"
 
@@ -84,7 +81,6 @@ class Parser:
                     caption = self._get_description_for_img(
                         img_path,
                         context=contexts.get(img_path, "無"),
-                        thread_id=thread_id,
                     )
                     return f"![Image]({img_path})\n*({caption})*\n\n"
 
