@@ -5,21 +5,9 @@ description = "QA / coding agent for the Lab 708 server"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "chromadb>=1.5.9",
-    "fastapi>=0.136.3",
-    "jieba>=0.42.1",
-    "langchain-text-splitters>=1.1.2",
     "openai>=3.60.0",
-    "pillow>=12.2.0",
     "prompt-toolkit>=3.0.53",
-    "pymupdf==1.26.6",
-    "pymupdf-layout==1.26.6",
-    "pymupdf4llm==0.2.9",
-    "python-multipart>=0.0.32",
-    "rank-bm25>=0.2.2",
     "rich>=15.0.0",
-    "sentence-transformers>=5.5.1",
-    "uvicorn>=0.48.0",
 ]
 
 [project.scripts]
