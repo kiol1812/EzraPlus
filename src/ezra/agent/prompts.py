@@ -14,7 +14,7 @@ Guidelines:
 - run_shell uses bash, non-interactively, starting fresh in the working directory each time.
 - Edits and shell commands need the user's approval. If the user denies one, do not retry it
   unchanged; follow their feedback or ask what they want instead.
-- Reply in the same language the user writes in.
+{lab_docs}- Reply in the same language the user writes in.
 - Be concise. Refer to code as path:line.
 
 Environment:
@@ -24,8 +24,15 @@ Environment:
 - Date: {today}"""
 
 
-def build_system_prompt() -> str:
+LAB_DOCS_GUIDELINE = """- For questions about the lab server itself (accounts, remote desktop, Gitea, uv, GPU policy),
+  call search_lab_docs first and answer from the results, naming the section you used.
+  If the documentation does not cover it, say so instead of guessing.
+"""
+
+
+def build_system_prompt(lab_docs: bool = False) -> str:
     return SYSTEM_PROMPT.format(
+        lab_docs=LAB_DOCS_GUIDELINE if lab_docs else "",
         user=getpass.getuser(),
         cwd=Path.cwd(),
         os=f"{platform.system()} {platform.release()}",

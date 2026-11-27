@@ -19,7 +19,8 @@ from rich.syntax import Syntax
 from ezra.agent import Agent, build_system_prompt
 from ezra.agent.permissions import Approval, Choice, Permissions
 from ezra.agent.settings import load_settings, project_root
-from ezra.agent.tools import ALL_TOOLS, ToolKind
+from ezra.agent.tools import ALL_TOOLS, ToolKind, make_search_tool
+from ezra.knowledge import KnowledgeBase, default_index_path, knowledge_paths
 from ezra.llm import LLMClient
 
 RESULT_PREVIEW_LINES = 3
@@ -215,6 +216,24 @@ def repl(agent: Agent, ui: TerminalUI, console: Console) -> None:
         console.print()
 
 
+def rebuild_index(knowledge: Optional[KnowledgeBase], console: Console) -> int:
+    if knowledge is None:
+        console.print("[red]EZRA_KNOWLEDGE_PATHS is not set.[/]")
+        return 1
+    with console.status("Building the lab documentation index..."):
+        knowledge.build()
+    sources = {chunk.source for chunk in knowledge.chunks}
+    mode = "hybrid" if knowledge.vectors else "keyword only"
+    console.print(
+        f"Indexed {len(knowledge.chunks)} chunks from {len(sources)} files ({mode}) "
+        f"into {knowledge.index_path}"
+    )
+    for message in (knowledge.notice, knowledge.save_error):
+        if message:
+            console.print(f"[yellow]{escape(message)}[/]")
+    return 0 if not knowledge.save_error else 1
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="ezra", description="Lab 708 QA / coding agent"
@@ -226,6 +245,11 @@ def main() -> None:
         metavar="PROMPT",
         help="Run a single prompt non-interactively and exit.",
     )
+    parser.add_argument(
+        "--index",
+        action="store_true",
+        help="Rebuild the lab documentation index and exit.",
+    )
     args = parser.parse_args()
 
     console = Console()
@@ -234,7 +258,18 @@ def main() -> None:
     for error in settings.errors:
         console.print(f"[yellow]Ignored invalid settings file {escape(error)}[/]")
     permissions = Permissions(settings, root)
-    agent = Agent(LLMClient(), ALL_TOOLS, build_system_prompt(), permissions)
+
+    llm = LLMClient()
+    tools = list(ALL_TOOLS)
+    knowledge = None
+    if knowledge_paths():
+        knowledge = KnowledgeBase(llm, knowledge_paths(), default_index_path())
+        tools.append(make_search_tool(knowledge))
+
+    if args.index:
+        sys.exit(rebuild_index(knowledge, console))
+
+    agent = Agent(llm, tools, build_system_prompt(knowledge is not None), permissions)
     ui = TerminalUI(console)
 
     if args.prompt is not None:

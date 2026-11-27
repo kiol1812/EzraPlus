@@ -102,6 +102,12 @@ class LLMClient:
             tool_calls.append(call)
         return ChatResult("".join(content), tool_calls)
 
+    def embed(self, texts: List[str]) -> List[List[float]]:
+        response = self._client.embeddings.create(
+            model=self.config.embedding_model, input=texts
+        )
+        return [item.embedding for item in sorted(response.data, key=lambda d: d.index)]
+
     def warmup(self) -> bool:
         print(f"[LLM] Warming up {self.config.model} at {self.config.base_url}...")
         try:

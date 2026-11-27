@@ -3,16 +3,16 @@
 EzraPlus is a **QA / coding agent for the Lab 708 server**. It answers questions about the lab environment (accounts, remote desktop, Gitea Actions, `uv` workflow, resource policy) and works alongside users in their own workspace, in the style of Claude Code.
 
 > [!NOTE]
-> This project started as a document-based RAG QA system (Ezra) and is being reworked. The current code still reflects the RAG version: a FastAPI web UI backed by an Ollama model, ChromaDB, and BM25 hybrid retrieval. See [`docs/design.md`](docs/design.md) for the target architecture and roadmap.
+> This project started as a document-based RAG QA system (Ezra) with a web UI; it has been reworked into a terminal agent. See [`docs/design.md`](docs/design.md) for the architecture, decisions and roadmap.
 
 ## Target Environment
 
-| Item     | Lab server                                  | Development              |
-| -------- | ------------------------------------------- | ------------------------ |
-| OS       | Arch Linux (Hyprland local, XFCE over RDP)  | Arch Linux               |
-| GPU      | NVIDIA RTX 5090 (32 GB)                     | Laptop GPU or none       |
-| Model    | Local weights served on the lab machine     | Small local / remote one |
-| Accounts | Multiple Linux users, shared `user` account | Single user              |
+| Item     | Lab server                                  | Development        |
+| -------- | ------------------------------------------- | ------------------ |
+| OS       | Arch Linux (Hyprland local, XFCE over RDP)  | Arch Linux         |
+| GPU      | NVIDIA RTX 5090 (32 GB)                     | Laptop GPU or none |
+| Model    | `gemma-4-12b-it` Q8_0 via Ollama            | Same model, Q4_K_M |
+| Accounts | Multiple Linux users, shared `user` account | Single user        |
 
 ## Prerequisites
 
@@ -22,6 +22,7 @@ EzraPlus is a **QA / coding agent for the Lab 708 server**. It answers questions
   ```shell
   ollama pull hf.co/unsloth/gemma-4-12b-it-GGUF:Q4_K_M && ollama create ezra -f deploy/ollama/Modelfile.dev   # laptop
   ollama pull hf.co/unsloth/gemma-4-12b-it-GGUF:Q8_0 && ollama create ezra -f deploy/ollama/Modelfile.lab     # lab server
+  ollama pull embeddinggemma                                                                                    # lab docs search
   ```
 
 ## Setup
@@ -37,12 +38,21 @@ uv sync
 The model backend is any OpenAI-compatible endpoint, configured with environment variables (fish):
 
 ```shell
-set -Ux EZRA_BASE_URL "http://127.0.0.1:11434/v1"   # default: local Ollama
-set -Ux EZRA_MODEL "ezra"                           # default: ezra
-set -Ux HF_TOKEN "your_hugging_face_access_token"   # embedding model download
+set -Ux EZRA_BASE_URL "http://127.0.0.1:11434/v1"                       # default: local Ollama
+set -Ux EZRA_MODEL "ezra"                                               # default: ezra
+set -Ux EZRA_KNOWLEDGE_PATHS "$HOME/Documents/typst_playground/server"  # lab docs; unset disables search_lab_docs
 ```
 
-`-Ux` sets a universal, exported variable that persists across shell restarts; use `-gx` for the current session only. `EZRA_API_KEY` and `EZRA_TEMPERATURE` are also read, defaulting to `ollama` and `0`.
+`-Ux` sets a universal, exported variable that persists across shell restarts; use `-gx` for the current session only. Also read:
+
+| Variable               | Default                        | Meaning                                          |
+| ---------------------- | ------------------------------ | ------------------------------------------------ |
+| `EZRA_API_KEY`         | `ollama`                       | API key for the endpoint                         |
+| `EZRA_TEMPERATURE`     | `0`                            | Sampling temperature                             |
+| `EZRA_EMBEDDING_MODEL` | `embeddinggemma`               | Embedding model for lab docs search              |
+| `EZRA_KNOWLEDGE_INDEX` | `~/.cache/ezra/knowledge.json` | Index file; point it at a shared path in the lab |
+
+`EZRA_KNOWLEDGE_PATHS` takes files or directories separated by `:`. `.md` and `.typ` files are split by heading; Typst files without headings (templates, packages, slides) are skipped.
 
 Check that the backend works (plain reply, streaming, tool call):
 
@@ -64,6 +74,7 @@ Tools and permissions:
 | Tool                              | Default                    |
 | --------------------------------- | -------------------------- |
 | `read_file`, `list_files`, `grep` | Runs without asking        |
+| `search_lab_docs`                 | Runs without asking        |
 | `edit_file`, `write_file`         | Shows a diff and asks      |
 | `run_shell` (bash)                | Shows the command and asks |
 
@@ -90,28 +101,29 @@ Rules live in `~/.config/ezra/settings.json` (user) and `<project>/.ezra/setting
 
 Input history is kept in `~/.local/state/ezra/`.
 
-Start the web UI (chat at `/`, knowledge base editor at `/editor`):
+### Lab documentation search
+
+`search_lab_docs` combines BM25 over character bigrams with embeddinggemma vectors (0.8 dense, 0.2 keyword after normalising each). The index is rebuilt automatically when a source file changes or the embedding model changes; `uv run ezra --index` rebuilds it by hand. If the embedding model is unavailable, search falls back to keywords only and says so.
+
+Values after password-like keywords (`密碼：`, `password=`, `token:`, `api key:` ...) are replaced with `[REDACTED]` before indexing. This is a safety net; keep secrets out of the docs in the first place.
+
+### Evaluations
 
 ```shell
-uv run python main.py
+uv run python evals/tool_calling.py   # agent tasks in throwaway directories (-k to filter, --json to save)
+uv run python evals/retrieval.py      # lab docs retrieval quality; needs EZRA_KNOWLEDGE_PATHS
 ```
 
 ## Project Layout
 
 ```
-main.py             FastAPI app: upload, chat streaming, knowledge base clear
-pages/              Web UI (chat, editor)
-deploy/ollama/       Modelfiles that build the `ezra` model per machine
+deploy/ollama/      Modelfiles that build the `ezra` model per machine
 src/ezra/
   cli.py            Terminal UI (rich + prompt_toolkit), `ezra` entry point
-  agent/            Tool loop, system prompt, tools
+  agent/            Tool loop, system prompt, permissions, settings, tools
+  knowledge/        Lab docs parsing, redaction, hybrid retrieval index
   llm/              OpenAI-compatible client, env config, smoke test
-src/ezra/rag/       RAG pipeline used by the web UI
-  basic_agent.py    Multi-turn chat agent
-  parser.py         PDF parsing (pymupdf4llm)
-  chunkers.py       Plain text / article-based chunkers
-  storage.py        ChromaDB dense + BM25 sparse retrieval
-evals/              Tool-calling evaluation (`uv run python evals/tool_calling.py`)
+evals/              Tool-calling and retrieval evaluations
 docs/design.md      Target architecture, constraints, roadmap
 ```
 

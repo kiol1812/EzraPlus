@@ -16,7 +16,7 @@ Status: draft, core decisions settled (see [Decisions](#decisions)). The lab ser
 | Several users at once                                             | Use one shared inference backend that queues or batches requests, never one model copy per user.                                                                                 |
 | Tools must act with the invoking user's permissions               | Run the agent loop and its tools in the user's own process. Only inference is shared.                                                                                            |
 | Developed on a laptop, deployed by `git clone` on the lab machine | Configure the model backend through an endpoint and model name (OpenAI-compatible API), so the same code runs against a small local model on the laptop and the 5090 in the lab. |
-| Lab docs contain sensitive values (passwords, IPs)                | Strip credentials before indexing. The QA corpus is readable by every user.                                                                                                      |
+| Lab docs contain sensitive values (passwords)                     | Redact credentials before indexing; the QA corpus is readable by every user. Addresses such as the RDP IP stay, since they answer common questions.                              |
 
 ## Architecture
 
@@ -35,7 +35,8 @@ Status: draft, core decisions settled (see [Decisions](#decisions)). The lab ser
     ▼                           ▼
  ┌─────────────────────────────────────────────┐
  │ Ollama  (shared `user` account)             │   OpenAI-compatible API
- │ gemma-4-12b-it GGUF, keep_alive 10m         │   OLLAMA_NUM_PARALLEL slots
+ │ ezra (gemma-4-12b-it) + embeddinggemma      │   OLLAMA_NUM_PARALLEL slots
+ │ keep_alive 10m                              │
  └─────────────────────────────────────────────┘
     ▲ unload (keep_alive 0) when a lease is granted
  ┌──┴──────────────────────────────────────────┐
@@ -45,7 +46,7 @@ Status: draft, core decisions settled (see [Decisions](#decisions)). The lab ser
 
 - **Inference service**: one Ollama instance per machine under the shared `user` account, as a systemd user service with lingering enabled so it survives logouts. It binds to `127.0.0.1` only.
 - **Agent client** (`ezra`) is started by each user in their own terminal. It holds the conversation, the tool loop, permission prompts, and per-user session state under `~/.local/state/ezra`. Tools run as that user, so Linux permissions isolate users from each other without any extra mechanism.
-- **Knowledge index** replaces the current per-upload ChromaDB store with an index built from the lab docs, credentials stripped. The agent calls it as a retrieval tool instead of always prepending retrieved context.
+- **Knowledge index**: a JSON index built from the lab docs (see [Knowledge base](#knowledge-base-hybrid-retrieval-over-the-lab-docs)). The agent calls it through the `search_lab_docs` tool instead of always prepending retrieved context.
 
 Running the whole agent centrally under `user` was rejected. Tools would execute as `user`, so they could not touch members' files without loosening permissions, and they could reach other members' files.
 
@@ -76,7 +77,7 @@ Pulled from Hugging Face through Ollama. Each machine builds a model named `ezra
 
 The context length must be set in the Modelfile: Ollama sizes its default context by VRAM (4k on the laptop) and silently truncates the oldest messages beyond it, and its `/v1` endpoint ignores `options.num_ctx`. Tool-calling reliability of the 12B model is the main risk; the agent loop needs a small tool-calling evaluation early on, and the model may be revisited based on it.
 
-Tool-calling evaluation (`evals/tool_calling.py`, laptop, `Modelfile.dev`, 2026-11-27): 8/8 cases pass. These cover locating a definition, reading a config value, a single edit, an edit whose target string is not unique, creating and running a script, fixing a bug until a test passes, a rename across files, and honouring a denied delete. In the non-unique edit case the model hit two `edit_file` errors and recovered by adding context, which is the intended behaviour. Each case takes 1 to 2.5 minutes on the laptop because most layers run on the CPU; rerun the evaluation on the lab machine after deployment.
+Tool-calling evaluation (`evals/tool_calling.py`, laptop, `Modelfile.dev`, 2026-11-27): 9/9 cases pass. These cover locating a definition, reading a config value, a single edit, an edit whose target string is not unique, creating and running a script, fixing a bug until a test passes, a rename across files, honouring a denied delete, and answering from the lab docs without leaking a redacted password. In the non-unique edit case the model hit two `edit_file` errors and recovered by adding context, which is the intended behaviour. Each case takes 1 to 2.5 minutes on the laptop because most layers run on the CPU; rerun the evaluation on the lab machine after deployment.
 
 ### Agent framework: custom tool loop
 
@@ -92,17 +93,25 @@ A small loop over the OpenAI-compatible API with tool calls, written in-house. A
 
 Rules live in `~/.config/ezra/settings.json` (user) and `<project>/.ezra/settings.json` (project), with the grammar `tool` or `tool(spec)`: an exact command or a `prefix:*` for `run_shell`, a glob relative to the project root for file tools. Deny rules win and are checked against every segment of a chained command; allow prefix rules never match commands with shell metacharacters. Confirmation offers allow once, allow for the session, allow and save to the project settings, or deny with feedback for the model. Edits outside the project root always ask.
 
+### Knowledge base: hybrid retrieval over the lab docs
+
+- **Sources**: `EZRA_KNOWLEDGE_PATHS` points at the docs directly (on the lab machine, a shared clone of the Lab Server docs), so the docs and the agent evolve independently. `.md` and `.typ` files are split by heading into chunks of at most 1200 characters, within embeddinggemma's 2048-token context. Typst preambles and files without headings are skipped.
+- **Redaction**: values after password-like keywords are replaced with `[REDACTED]` at index time.
+- **Sparse**: BM25 over character bigrams for CJK and whole words for Latin text. No tokenizer dependency; jieba's simplified-Chinese dictionary was dropped.
+- **Dense**: `embeddinggemma` (Google, 308M parameters) served by Ollama through `/v1/embeddings`, so clients need no torch. It replaces `multilingual-e5-large`, which also had to load in every user's process.
+- **Fusion**: min-max normalise both score lists and take 0.8 × dense + 0.2 × sparse. On the 12-query set in `evals/retrieval.py` (2026-11-27) this scores hit@1 12/12, the same as dense alone, against 5/12 for BM25. Reciprocal rank fusion scored 8/12 at any k, because it weights the much weaker BM25 ranking equally on this small corpus. Re-tune the weight with that evaluation as the docs grow.
+- **Index**: one JSON file (default `~/.cache/ezra/knowledge.json`, shared path via `EZRA_KNOWLEDGE_INDEX`). It is rebuilt when the source files, the embedding model or the index version change, or when it has no vectors. A read-only shared index is rebuilt in memory if stale. If embeddings fail (model missing, GPU busy), search degrades to BM25 and the tool result says so.
+
 ## Reuse from the RAG version
 
-- Keep: hybrid retrieval (`storage.py`: E5 dense + BM25 sparse), chunkers, PDF parsing. These move behind the retrieval tool.
-- Replace: `basic_agent.py` (LangChain + `ChatOllama`) becomes the custom tool loop on the OpenAI-compatible API; the always-retrieve chat endpoint goes away.
-- Undecided: the web UI (`pages/`). The coding agent needs a terminal client; the web UI may stay as a QA-only or knowledge base admin front end.
+The RAG version (FastAPI web UI, ChromaDB, E5 embeddings, PDF parsing, LangChain agent) has been removed; it remains in git history. The terminal agent covers chat, and `search_lab_docs` covers retrieval. Runtime dependencies are now `openai`, `rich` and `prompt-toolkit`.
 
 ## Roadmap
 
 1. Clean up the repository and docs. (done)
 2. Model backend: OpenAI-compatible client against Ollama + `gemma-4-12b-it`; verify on the laptop. (done)
 3. Terminal agent client: tool loop, file and shell tools, permission prompts, settings files; early tool-calling evaluation. (done)
-4. Lab knowledge index from the Lab Server docs, exposed as a retrieval tool.
+4. Lab knowledge index from the Lab Server docs, exposed as a retrieval tool. (done)
 5. GPU lease: agree on the format with the Lab Server project, implement the client-side check.
 6. Deploy on the lab machine: Ollama service, lease integration with `uv run`, per-user install instructions.
+7. Lab guides and templates for Gitea Actions, Dockerfiles and W&B logging: write them in an untracked folder in this repository to test QA and editing behaviour, extend the knowledge base to index template files (`Dockerfile`, YAML, Python) as well as `.md` / `.typ`, then move them to `/srv/lab-docs/` on the lab machine: owned by `user`, readable by every member (home directories are not), with `EZRA_KNOWLEDGE_PATHS=/srv/lab-docs` and a shared index such as `EZRA_KNOWLEDGE_INDEX=/srv/ezra/knowledge.json` that `user` rebuilds and members only read.
