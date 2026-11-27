@@ -1,7 +1,7 @@
 [project]
 name = "ezra"
 version = "0.1.0"
-description = "Add your description here"
+description = "QA / coding agent for the Lab 708 server"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -12,15 +12,12 @@ dependencies = [
     "langchain-core>=1.4.0",
     "langchain-ollama>=1.1.0",
     "langchain-text-splitters>=1.1.2",
-    "matplotlib>=3.10.9",
-    "pandas>=3.0.3",
     "pillow>=12.2.0",
     "pymupdf==1.26.6",
     "pymupdf-layout==1.26.6",
     "pymupdf4llm==0.2.9",
     "python-multipart>=0.0.32",
     "rank-bm25>=0.2.2",
-    "seaborn>=0.13.2",
     "sentence-transformers>=5.5.1",
     "uvicorn>=0.48.0",
 ]
