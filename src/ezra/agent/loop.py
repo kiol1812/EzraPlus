@@ -1,13 +1,21 @@
 import json
-from typing import Any, Dict, List, Protocol
+from typing import Any, Dict, List, Protocol, Tuple
 
 from ezra.llm import ChatResult, LLMClient, ToolCall
 from ezra.llm.client import Message
 
-from .tools import Tool, ToolError
+from .permissions import Approval, Choice, Permissions
+from .tools import Tool, ToolError, ToolKind
 
 MAX_STEPS = 25
 INTERRUPTED = "[Interrupted by the user before this tool finished.]"
+
+
+def denial_message(feedback: str) -> str:
+    message = "The user denied this action. Do not retry it unchanged."
+    if feedback:
+        message += f" The user said: {feedback}"
+    return message
 
 
 class AgentUI(Protocol):
@@ -23,11 +31,16 @@ class AgentUI(Protocol):
 
     def on_notice(self, message: str) -> None: ...
 
+    def confirm(
+        self, name: str, kind: ToolKind, preview: str, always_label: str
+    ) -> Approval: ...
+
 
 class Agent:
     def __init__(self, llm: LLMClient, tools: List[Tool], system_prompt: str):
         self.llm = llm
         self.tools = {tool.name: tool for tool in tools}
+        self.permissions = Permissions()
         self.system_prompt = system_prompt
         self.messages: List[Message] = []
         self.reset()
@@ -65,34 +78,40 @@ class Agent:
             raise
 
     def _execute(self, call: ToolCall, ui: AgentUI) -> str:
-        tool = self.tools.get(call.name)
+        output, is_error = self._dispatch(call, ui)
+        ui.on_tool_result(output, is_error)
+        return output
+
+    def _dispatch(self, call: ToolCall, ui: AgentUI) -> Tuple[str, bool]:
         try:
             arguments = json.loads(call.arguments) if call.arguments.strip() else {}
         except json.JSONDecodeError as e:
-            arguments = {}
-            error = f"Error: arguments are not valid JSON ({e})."
-        else:
-            error = None if tool else f"Error: unknown tool '{call.name}'."
-
+            ui.on_tool_call(call.name, {})
+            return f"Error: arguments are not valid JSON ({e}).", True
         ui.on_tool_call(call.name, arguments)
-        if error:
-            ui.on_tool_result(error, is_error=True)
-            return error
+
+        tool = self.tools.get(call.name)
+        if tool is None:
+            return f"Error: unknown tool '{call.name}'.", True
 
         try:
-            output = tool.run(arguments)
+            if not self.permissions.is_allowed(tool, arguments):
+                approval = ui.confirm(
+                    tool.name,
+                    tool.kind,
+                    tool.render_preview(arguments),
+                    self.permissions.always_label(tool, arguments),
+                )
+                if approval.choice is Choice.DENY:
+                    return denial_message(approval.feedback), True
+                if approval.choice is Choice.ALWAYS:
+                    self.permissions.allow_always(tool, arguments)
+            return tool.run(arguments), False
         except ToolError as e:
-            output = f"Error: {e}"
-            ui.on_tool_result(output, is_error=True)
-            return output
+            return f"Error: {e}", True
         except TypeError as e:
-            # Raised when the model passes missing or unexpected arguments.
-            output = f"Error: invalid arguments for {call.name}: {e}"
-            ui.on_tool_result(output, is_error=True)
-            return output
-
-        ui.on_tool_result(output, is_error=False)
-        return output
+            # Raised when the model passes missing, unexpected or mistyped arguments.
+            return f"Error: invalid arguments for {call.name}: {e}", True
 
     def _close_pending_calls(self) -> None:
         """Answer tool calls left open by an interrupt so the history stays valid."""

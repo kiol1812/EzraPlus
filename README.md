@@ -55,11 +55,19 @@ uv run python -m ezra.llm
 Start the terminal agent in the directory you want to work in:
 
 ```shell
-uv run ezra                 # interactive; /clear resets, /exit quits, Esc+Enter inserts a newline
+uv run ezra                 # interactive; /clear resets, /exit (or exit) quits, Esc+Enter inserts a newline
 uv run ezra -p "question"   # one prompt, then exit
 ```
 
-The agent can currently read, list and search files (`read_file`, `list_files`, `grep`). Input history is kept in `~/.local/state/ezra/`.
+Tools and permissions:
+
+| Tool                              | Approval                                                                                  |
+| --------------------------------- | ----------------------------------------------------------------------------------------- |
+| `read_file`, `list_files`, `grep` | Runs without asking                                                                       |
+| `edit_file`, `write_file`         | Shows a diff and asks; "always" allows edits inside the working directory for the session |
+| `run_shell` (bash)                | Shows the command and asks; "always" allows that exact command for the session            |
+
+When denying, you can tell Ezra what to do instead. Without a terminal (for example `-p` in a pipe), edits and commands are denied. Input history is kept in `~/.local/state/ezra/`.
 
 Start the web UI (chat at `/`, knowledge base editor at `/editor`):
 

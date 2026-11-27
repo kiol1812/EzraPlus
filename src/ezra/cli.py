@@ -5,21 +5,26 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import openai
-from prompt_toolkit import PromptSession
+from prompt_toolkit import PromptSession, prompt
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
 from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
 from rich.markup import escape
+from rich.panel import Panel
 from rich.status import Status
+from rich.syntax import Syntax
 
 from ezra.agent import Agent, build_system_prompt
-from ezra.agent.tools import READ_ONLY_TOOLS
+from ezra.agent.permissions import Approval, Choice
+from ezra.agent.tools import ALL_TOOLS, ToolKind
 from ezra.llm import LLMClient
 
 RESULT_PREVIEW_LINES = 3
 ARGUMENT_PREVIEW_CHARS = 80
+PREVIEW_LEXERS = {"edit": "diff", "shell": "bash"}
+EXIT_COMMANDS = ("/exit", "/quit", "exit", "quit")
 
 
 def state_dir() -> Path:
@@ -76,6 +81,45 @@ class TerminalUI:
 
     def on_notice(self, message: str) -> None:
         self.console.print(f"[yellow]{escape(message)}[/]")
+
+    def confirm(
+        self, name: str, kind: ToolKind, preview: str, always_label: str
+    ) -> Approval:
+        self.console.print(
+            Panel(
+                Syntax(preview, PREVIEW_LEXERS.get(kind, "text"), word_wrap=True),
+                title=f"{name} needs your approval",
+                title_align="left",
+                border_style="yellow",
+            )
+        )
+        if not sys.stdin.isatty():
+            self.on_notice("No terminal to ask for approval, so the action was denied.")
+            return Approval(Choice.DENY)
+
+        options = ["y = yes"]
+        if always_label:
+            options.append(f"a = yes, {always_label}")
+        options.append("n = no")
+        self.console.print(escape("  ".join(f"[{option}]" for option in options)))
+
+        while True:
+            try:
+                answer = prompt("Allow? ").strip().lower()
+            except EOFError:
+                return Approval(Choice.DENY)
+            if answer in ("y", "yes"):
+                return Approval(Choice.ONCE)
+            if answer in ("a", "always") and always_label:
+                return Approval(Choice.ALWAYS)
+            if answer in ("n", "no"):
+                try:
+                    feedback = prompt(
+                        "Tell Ezra what to do instead (Enter to skip): "
+                    ).strip()
+                except EOFError:
+                    feedback = ""
+                return Approval(Choice.DENY, feedback)
 
     def _stop_status(self) -> None:
         if self._status is not None:
@@ -137,7 +181,7 @@ def repl(agent: Agent, ui: TerminalUI, console: Console) -> None:
 
         if not text:
             continue
-        if text in ("/exit", "/quit"):
+        if text in EXIT_COMMANDS:
             break
         if text == "/clear":
             agent.reset()
@@ -162,7 +206,7 @@ def main() -> None:
     args = parser.parse_args()
 
     console = Console()
-    agent = Agent(LLMClient(), READ_ONLY_TOOLS, build_system_prompt())
+    agent = Agent(LLMClient(), ALL_TOOLS, build_system_prompt())
     ui = TerminalUI(console)
 
     if args.prompt is not None:
