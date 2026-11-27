@@ -181,8 +181,9 @@ src/ezra/
 evals/              Tool-calling and retrieval evaluations
 docs/design.md      Target architecture, constraints, roadmap
 docs/gpu-lease.md   GPU lease contract shared with the Lab Server project
+docs/deploy.md      Step-by-step deployment on the lab machine, evaluations
 ```
 
 ## Development
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+See [`CONTRIBUTING.md`](CONTRIBUTING.md). Setting up the lab machine is described step by step in [`docs/deploy.md`](docs/deploy.md), including how to run and read the evaluations.
