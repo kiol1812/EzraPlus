@@ -2,7 +2,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import openai
 from prompt_toolkit import PromptSession, prompt
@@ -17,7 +17,8 @@ from rich.status import Status
 from rich.syntax import Syntax
 
 from ezra.agent import Agent, build_system_prompt
-from ezra.agent.permissions import Approval, Choice
+from ezra.agent.permissions import Approval, Choice, Permissions
+from ezra.agent.settings import load_settings, project_root
 from ezra.agent.tools import ALL_TOOLS, ToolKind
 from ezra.llm import LLMClient
 
@@ -83,7 +84,7 @@ class TerminalUI:
         self.console.print(f"[yellow]{escape(message)}[/]")
 
     def confirm(
-        self, name: str, kind: ToolKind, preview: str, always_label: str
+        self, name: str, kind: ToolKind, preview: str, rules: List[str]
     ) -> Approval:
         self.console.print(
             Panel(
@@ -97,9 +98,11 @@ class TerminalUI:
             self.on_notice("No terminal to ask for approval, so the action was denied.")
             return Approval(Choice.DENY)
 
+        scope = ", ".join(rules)
         options = ["y = yes"]
-        if always_label:
-            options.append(f"a = yes, {always_label}")
+        if rules:
+            options.append(f"a = yes, allow {scope} for this session")
+            options.append(f"p = yes, always allow {scope} in this project")
         options.append("n = no")
         self.console.print(escape("  ".join(f"[{option}]" for option in options)))
 
@@ -110,8 +113,10 @@ class TerminalUI:
                 return Approval(Choice.DENY)
             if answer in ("y", "yes"):
                 return Approval(Choice.ONCE)
-            if answer in ("a", "always") and always_label:
-                return Approval(Choice.ALWAYS)
+            if answer == "a" and rules:
+                return Approval(Choice.SESSION)
+            if answer == "p" and rules:
+                return Approval(Choice.PROJECT)
             if answer in ("n", "no"):
                 try:
                     feedback = prompt(
@@ -155,6 +160,20 @@ def run_turn(agent: Agent, ui: TerminalUI, console: Console, text: str) -> bool:
     return False
 
 
+def show_permissions(permissions: Permissions, console: Console) -> None:
+    settings = permissions.settings
+    console.print(f"[bold]Project root[/] {permissions.root}")
+    sources = ", ".join(map(str, settings.sources)) or "none"
+    console.print(f"[bold]Settings files[/] {escape(sources)}")
+    for title, rules in (
+        ("Allow", settings.allow),
+        ("Allow (this session)", permissions.session),
+        ("Deny", settings.deny),
+    ):
+        listed = ", ".join(map(str, rules)) or "-"
+        console.print(f"[bold]{title}[/] {escape(listed)}")
+
+
 def repl(agent: Agent, ui: TerminalUI, console: Console) -> None:
     bindings = KeyBindings()
 
@@ -168,7 +187,8 @@ def repl(agent: Agent, ui: TerminalUI, console: Console) -> None:
 
     console.print(f"[bold]Ezra[/] [dim]· {agent.llm.config.model} · {Path.cwd()}[/]")
     console.print(
-        "[dim]/clear resets the conversation, /exit quits, Esc+Enter inserts a newline.[/]\n"
+        "[dim]/clear resets the conversation, /permissions lists rules, /exit quits, "
+        "Esc+Enter inserts a newline.[/]\n"
     )
 
     while True:
@@ -186,6 +206,9 @@ def repl(agent: Agent, ui: TerminalUI, console: Console) -> None:
         if text == "/clear":
             agent.reset()
             console.print("[dim]Conversation cleared.[/]")
+            continue
+        if text == "/permissions":
+            show_permissions(agent.permissions, console)
             continue
 
         run_turn(agent, ui, console, text)
@@ -206,7 +229,12 @@ def main() -> None:
     args = parser.parse_args()
 
     console = Console()
-    agent = Agent(LLMClient(), ALL_TOOLS, build_system_prompt())
+    root = project_root()
+    settings = load_settings(root)
+    for error in settings.errors:
+        console.print(f"[yellow]Ignored invalid settings file {escape(error)}[/]")
+    permissions = Permissions(settings, root)
+    agent = Agent(LLMClient(), ALL_TOOLS, build_system_prompt(), permissions)
     ui = TerminalUI(console)
 
     if args.prompt is not None:

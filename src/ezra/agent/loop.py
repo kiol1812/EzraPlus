@@ -1,10 +1,11 @@
 import json
-from typing import Any, Dict, List, Protocol, Tuple
+from typing import Any, Dict, List, Optional, Protocol, Tuple
 
 from ezra.llm import ChatResult, LLMClient, ToolCall
 from ezra.llm.client import Message
 
-from .permissions import Approval, Choice, Permissions
+from .permissions import Approval, Choice, Decision, Permissions
+from .settings import Rule
 from .tools import Tool, ToolError, ToolKind
 
 MAX_STEPS = 25
@@ -32,15 +33,21 @@ class AgentUI(Protocol):
     def on_notice(self, message: str) -> None: ...
 
     def confirm(
-        self, name: str, kind: ToolKind, preview: str, always_label: str
+        self, name: str, kind: ToolKind, preview: str, rules: List[str]
     ) -> Approval: ...
 
 
 class Agent:
-    def __init__(self, llm: LLMClient, tools: List[Tool], system_prompt: str):
+    def __init__(
+        self,
+        llm: LLMClient,
+        tools: List[Tool],
+        system_prompt: str,
+        permissions: Optional[Permissions] = None,
+    ):
         self.llm = llm
         self.tools = {tool.name: tool for tool in tools}
-        self.permissions = Permissions()
+        self.permissions = permissions or Permissions()
         self.system_prompt = system_prompt
         self.messages: List[Message] = []
         self.reset()
@@ -88,6 +95,9 @@ class Agent:
         except json.JSONDecodeError as e:
             ui.on_tool_call(call.name, {})
             return f"Error: arguments are not valid JSON ({e}).", True
+        if not isinstance(arguments, dict):
+            ui.on_tool_call(call.name, {})
+            return "Error: arguments must be a JSON object.", True
         ui.on_tool_call(call.name, arguments)
 
         tool = self.tools.get(call.name)
@@ -95,23 +105,37 @@ class Agent:
             return f"Error: unknown tool '{call.name}'.", True
 
         try:
-            if not self.permissions.is_allowed(tool, arguments):
+            decision, rule = self.permissions.check(tool, arguments)
+            if decision is Decision.DENY:
+                return f"Blocked by the deny rule {rule} in the settings.", True
+            if decision is Decision.ASK:
+                rules = self.permissions.suggested_rules(tool, arguments)
                 approval = ui.confirm(
                     tool.name,
                     tool.kind,
                     tool.render_preview(arguments),
-                    self.permissions.always_label(tool, arguments),
+                    [str(r) for r in rules],
                 )
                 if approval.choice is Choice.DENY:
                     return denial_message(approval.feedback), True
-                if approval.choice is Choice.ALWAYS:
-                    self.permissions.allow_always(tool, arguments)
+                if approval.choice in (Choice.SESSION, Choice.PROJECT):
+                    self._remember(rules, approval.choice, ui)
             return tool.run(arguments), False
         except ToolError as e:
             return f"Error: {e}", True
         except TypeError as e:
             # Raised when the model passes missing, unexpected or mistyped arguments.
             return f"Error: invalid arguments for {call.name}: {e}", True
+
+    def _remember(self, rules: List[Rule], choice: Choice, ui: AgentUI) -> None:
+        try:
+            saved = self.permissions.remember(rules, choice)
+        except (OSError, ValueError) as e:
+            ui.on_notice(f"Could not save the rule to the project settings: {e}")
+            self.permissions.remember(rules, Choice.SESSION)
+            return
+        if saved:
+            ui.on_notice(f"Saved {', '.join(map(str, rules))} to {saved}.")
 
     def _close_pending_calls(self) -> None:
         """Answer tool calls left open by an interrupt so the history stays valid."""

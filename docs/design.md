@@ -76,6 +76,8 @@ Pulled from Hugging Face through Ollama. Each machine builds a model named `ezra
 
 The context length must be set in the Modelfile: Ollama sizes its default context by VRAM (4k on the laptop) and silently truncates the oldest messages beyond it, and its `/v1` endpoint ignores `options.num_ctx`. Tool-calling reliability of the 12B model is the main risk; the agent loop needs a small tool-calling evaluation early on, and the model may be revisited based on it.
 
+Tool-calling evaluation (`evals/tool_calling.py`, laptop, `Modelfile.dev`, 2026-11-27): 8/8 cases pass. These cover locating a definition, reading a config value, a single edit, an edit whose target string is not unique, creating and running a script, fixing a bug until a test passes, a rename across files, and honouring a denied delete. In the non-unique edit case the model hit two `edit_file` errors and recovered by adding context, which is the intended behaviour. Each case takes 1 to 2.5 minutes on the laptop because most layers run on the CPU; rerun the evaluation on the lab machine after deployment.
+
 ### Agent framework: custom tool loop
 
 A small loop over the OpenAI-compatible API with tool calls, written in-house. A coding agent needs tight control over permission prompts, streaming, interruption, and context compaction, and LangChain / LangGraph abstractions get in the way of that. The LangChain dependencies are dropped once the loop replaces `basic_agent.py`.
@@ -88,7 +90,7 @@ A small loop over the OpenAI-compatible API with tool calls, written in-house. A
 | Edit / write file                             | Ask for confirmation |
 | Shell command                                 | Ask for confirmation |
 
-Users can allow specific commands or tools per project in `.ezra/settings.json` (for example `uv run pytest`) and per user in `~/.config/ezra/settings.json`. Confirmation offers "allow once" and "always allow in this project".
+Rules live in `~/.config/ezra/settings.json` (user) and `<project>/.ezra/settings.json` (project), with the grammar `tool` or `tool(spec)`: an exact command or a `prefix:*` for `run_shell`, a glob relative to the project root for file tools. Deny rules win and are checked against every segment of a chained command; allow prefix rules never match commands with shell metacharacters. Confirmation offers allow once, allow for the session, allow and save to the project settings, or deny with feedback for the model. Edits outside the project root always ask.
 
 ## Reuse from the RAG version
 
@@ -100,7 +102,7 @@ Users can allow specific commands or tools per project in `.ezra/settings.json` 
 
 1. Clean up the repository and docs. (done)
 2. Model backend: OpenAI-compatible client against Ollama + `gemma-4-12b-it`; verify on the laptop. (done)
-3. Terminal agent client: tool loop, file and shell tools, permission prompts, settings files; early tool-calling evaluation.
+3. Terminal agent client: tool loop, file and shell tools, permission prompts, settings files; early tool-calling evaluation. (done)
 4. Lab knowledge index from the Lab Server docs, exposed as a retrieval tool.
 5. GPU lease: agree on the format with the Lab Server project, implement the client-side check.
 6. Deploy on the lab machine: Ollama service, lease integration with `uv run`, per-user install instructions.

@@ -1,15 +1,22 @@
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, Set
+from typing import Any, Dict, List, Optional, Tuple
 
+from .settings import Rule, Settings, inside, save_project_rules
 from .tools import Tool
-from .tools.files import resolve
 
 
 class Choice(Enum):
     ONCE = "once"
-    ALWAYS = "always"
+    SESSION = "session"
+    PROJECT = "project"
+    DENY = "deny"
+
+
+class Decision(Enum):
+    ALLOW = "allow"
+    ASK = "ask"
     DENY = "deny"
 
 
@@ -19,39 +26,46 @@ class Approval:
     feedback: str = ""
 
 
-def inside_cwd(path: str) -> bool:
-    return resolve(path).is_relative_to(Path.cwd().resolve())
-
-
 class Permissions:
-    """Decides which tool calls run without asking. Rules last for the session."""
+    """Decides whether a tool call runs, is blocked, or needs the user's approval."""
 
-    def __init__(self):
-        self.allow_edits = False
-        self.allowed_commands: Set[str] = set()
+    def __init__(
+        self, settings: Optional[Settings] = None, root: Optional[Path] = None
+    ):
+        self.settings = settings or Settings()
+        self.root = (root or Path.cwd()).resolve()
+        self.session: List[Rule] = []
 
-    def is_allowed(self, tool: Tool, arguments: Dict[str, Any]) -> bool:
+    def check(
+        self, tool: Tool, arguments: Dict[str, Any]
+    ) -> Tuple[Decision, Optional[Rule]]:
+        for rule in self.settings.deny:
+            if rule.matches(tool.name, tool.kind, arguments, self.root, deny=True):
+                return Decision.DENY, rule
         if tool.kind == "read":
-            return True
-        if tool.kind == "edit":
-            # Files outside the working directory always need confirmation.
-            return self.allow_edits and inside_cwd(arguments.get("path", ""))
-        if tool.kind == "shell":
-            return arguments.get("command") in self.allowed_commands
-        return False
+            return Decision.ALLOW, None
+        # Files outside the project always need confirmation.
+        if tool.kind == "edit" and not inside(arguments.get("path"), self.root):
+            return Decision.ASK, None
+        for rule in self.settings.allow + self.session:
+            if rule.matches(tool.name, tool.kind, arguments, self.root):
+                return Decision.ALLOW, rule
+        return Decision.ASK, None
 
-    def allow_always(self, tool: Tool, arguments: Dict[str, Any]) -> None:
+    def suggested_rules(self, tool: Tool, arguments: Dict[str, Any]) -> List[Rule]:
+        """Rules offered when the user chooses to stop being asked."""
         if tool.kind == "edit":
-            self.allow_edits = True
-        elif tool.kind == "shell":
-            self.allowed_commands.add(arguments.get("command", ""))
-
-    @staticmethod
-    def always_label(tool: Tool, arguments: Dict[str, Any]) -> str:
-        if tool.kind == "edit":
-            if not inside_cwd(arguments.get("path", "")):
-                return ""
-            return "allow all file edits in this directory for this session"
+            if not inside(arguments.get("path"), self.root):
+                return []
+            return [Rule("edit_file"), Rule("write_file")]
         if tool.kind == "shell":
-            return "allow this exact command for this session"
-        return ""
+            return [Rule("run_shell", str(arguments.get("command", "")))]
+        return []
+
+    def remember(self, rules: List[Rule], choice: Choice) -> Optional[Path]:
+        """Keep rules for the session, or also save them to the project settings."""
+        if choice is Choice.PROJECT:
+            self.settings.allow.extend(rules)
+            return save_project_rules(self.root, rules)
+        self.session.extend(rules)
+        return None

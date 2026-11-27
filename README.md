@@ -61,13 +61,34 @@ uv run ezra -p "question"   # one prompt, then exit
 
 Tools and permissions:
 
-| Tool                              | Approval                                                                                  |
-| --------------------------------- | ----------------------------------------------------------------------------------------- |
-| `read_file`, `list_files`, `grep` | Runs without asking                                                                       |
-| `edit_file`, `write_file`         | Shows a diff and asks; "always" allows edits inside the working directory for the session |
-| `run_shell` (bash)                | Shows the command and asks; "always" allows that exact command for the session            |
+| Tool                              | Default                    |
+| --------------------------------- | -------------------------- |
+| `read_file`, `list_files`, `grep` | Runs without asking        |
+| `edit_file`, `write_file`         | Shows a diff and asks      |
+| `run_shell` (bash)                | Shows the command and asks |
 
-When denying, you can tell Ezra what to do instead. Without a terminal (for example `-p` in a pipe), edits and commands are denied. Input history is kept in `~/.local/state/ezra/`.
+At the prompt, `y` allows once, `a` allows for the session, `p` allows and saves the rule to `.ezra/settings.json`, and `n` denies (you can tell Ezra what to do instead). Edits to files outside the project root (the git top level, or the working directory) always ask. Without a terminal, for example `-p` in a pipe, edits and commands are denied.
+
+Rules live in `~/.config/ezra/settings.json` (user) and `<project>/.ezra/settings.json` (project); `/permissions` lists the active ones:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "run_shell(uv run pytest:*)",
+      "run_shell(git status)",
+      "edit_file(src/**)"
+    ],
+    "deny": ["run_shell(rm -rf:*)", "read_file(.env)"]
+  }
+}
+```
+
+- `tool` matches every call; `tool(spec)` narrows it. For `run_shell`, the spec is an exact command, or a prefix ending in `:*`. For file tools it is a glob relative to the project root.
+- Deny rules win and block the call without asking. They check every segment of a chained command.
+- Allow prefix rules never match commands containing `;`, `&`, `|`, `$`, backticks, parentheses or redirections, so `git status && rm -rf ~` does not slip through `git status:*`.
+
+Input history is kept in `~/.local/state/ezra/`.
 
 Start the web UI (chat at `/`, knowledge base editor at `/editor`):
 
@@ -90,6 +111,7 @@ src/ezra/rag/       RAG pipeline used by the web UI
   parser.py         PDF parsing (pymupdf4llm)
   chunkers.py       Plain text / article-based chunkers
   storage.py        ChromaDB dense + BM25 sparse retrieval
+evals/              Tool-calling evaluation (`uv run python evals/tool_calling.py`)
 docs/design.md      Target architecture, constraints, roadmap
 ```
 
