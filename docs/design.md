@@ -56,11 +56,12 @@ Running the whole agent centrally under `user` was rejected. Tools would execute
 
 The model is loaded on the first request and unloaded after 10 minutes idle (`OLLAMA_KEEP_ALIVE=10m`). Experiments always win:
 
-1. When the `uv run` resource check admits a GPU job, it writes a **GPU lease** (owner, PID, requested VRAM, start time) to a shared, world-readable directory and asks Ollama to unload the model (`keep_alive: 0`).
-2. Before sending a request, the agent client reads the active leases and the free VRAM (`nvidia-smi`). If the model is not loaded and does not fit, the client refuses the request and tells the user the GPU is busy and who holds it. It does not fall back to a smaller model or CPU.
-3. A lease whose PID no longer exists is stale and is ignored. The resource check removes it on its next run.
+1. An experiment takes a **GPU lease**: a JSON file (user, PID, reserved VRAM, command, start time) in the sticky, tmpfs directory `/run/gpu-leases/`. The reference writer `ezra-gpu run --vram 20G -- <cmd>` admits the experiment if it fits, unloads Ollama models only when it would not fit otherwise, and removes the lease when the command exits. The `uv run` wrapper and Gitea Actions jobs call it.
+2. Before every model call, the agent client checks the leases against `nvidia-smi`. A model that is not loaded may load only if it fits in `min(free VRAM, total − reserved − Ollama's current use)`; otherwise the turn ends with a message naming who holds the GPU. There is no fallback to a smaller model or CPU. The embedding model follows the same rule and falls back to keyword search.
+3. A lease whose PID no longer exists is stale and ignored; writers delete their own stale leases.
+4. The model's VRAM need comes from `EZRA_MODEL_VRAM_MIB` / `EZRA_EMBEDDING_VRAM_MIB`, or is estimated as 1.2 × the weights on disk + 512 MiB. Measure the real values on the lab machine and set them.
 
-The check lives in the client for now. All lab members are trusted, so a bypass is not a concern; if races between clients become a problem, the check moves into a thin proxy in front of Ollama. The lease format is shared with the Lab Server project and must be agreed there.
+The full contract is in [`gpu-lease.md`](gpu-lease.md). Experiments that skip the wrapper are not protected. The check lives in the client: all lab members are trusted, so a bypass is not a concern; if races between clients become a problem, the check moves into a thin proxy in front of Ollama. Without the lease directory (development laptops), no checks run.
 
 ### Inference engine: Ollama
 
@@ -112,6 +113,6 @@ The RAG version (FastAPI web UI, ChromaDB, E5 embeddings, PDF parsing, LangChain
 2. Model backend: OpenAI-compatible client against Ollama + `gemma-4-12b-it`; verify on the laptop. (done)
 3. Terminal agent client: tool loop, file and shell tools, permission prompts, settings files; early tool-calling evaluation. (done)
 4. Lab knowledge index from the Lab Server docs, exposed as a retrieval tool. (done)
-5. GPU lease: agree on the format with the Lab Server project, implement the client-side check.
+5. GPU lease: contract in `docs/gpu-lease.md`, client-side check, reference writer `ezra-gpu`. (done; the Lab Server `uv run` wrapper and the Gitea runner still need to call it)
 6. Deploy on the lab machine: Ollama service, lease integration with `uv run`, per-user install instructions.
 7. Lab guides and templates for Gitea Actions, Dockerfiles and W&B logging: write them in an untracked folder in this repository to test QA and editing behaviour, extend the knowledge base to index template files (`Dockerfile`, YAML, Python) as well as `.md` / `.typ`, then move them to `/srv/lab-docs/` on the lab machine: owned by `user`, readable by every member (home directories are not), with `EZRA_KNOWLEDGE_PATHS=/srv/lab-docs` and a shared index such as `EZRA_KNOWLEDGE_INDEX=/srv/ezra/knowledge.json` that `user` rebuilds and members only read.

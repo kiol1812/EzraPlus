@@ -45,12 +45,15 @@ set -Ux EZRA_KNOWLEDGE_PATHS "$HOME/Documents/typst_playground/server"  # lab do
 
 `-Ux` sets a universal, exported variable that persists across shell restarts; use `-gx` for the current session only. Also read:
 
-| Variable               | Default                        | Meaning                                          |
-| ---------------------- | ------------------------------ | ------------------------------------------------ |
-| `EZRA_API_KEY`         | `ollama`                       | API key for the endpoint                         |
-| `EZRA_TEMPERATURE`     | `0`                            | Sampling temperature                             |
-| `EZRA_EMBEDDING_MODEL` | `embeddinggemma`               | Embedding model for lab docs search              |
-| `EZRA_KNOWLEDGE_INDEX` | `~/.cache/ezra/knowledge.json` | Index file; point it at a shared path in the lab |
+| Variable                  | Default                        | Meaning                                                      |
+| ------------------------- | ------------------------------ | ------------------------------------------------------------ |
+| `EZRA_API_KEY`            | `ollama`                       | API key for the endpoint                                     |
+| `EZRA_TEMPERATURE`        | `0`                            | Sampling temperature                                         |
+| `EZRA_EMBEDDING_MODEL`    | `embeddinggemma`               | Embedding model for lab docs search                          |
+| `EZRA_KNOWLEDGE_INDEX`    | `~/.cache/ezra/knowledge.json` | Index file; point it at a shared path in the lab             |
+| `EZRA_GPU_LEASE_DIR`      | `/run/gpu-leases`              | GPU lease directory; GPU checks are off if it does not exist |
+| `EZRA_MODEL_VRAM_MIB`     | estimated from the model size  | VRAM the chat model needs when loaded                        |
+| `EZRA_EMBEDDING_VRAM_MIB` | estimated from the model size  | VRAM the embedding model needs when loaded                   |
 
 `EZRA_KNOWLEDGE_PATHS` takes files or directories separated by `:`. `.md` and `.typ` files are split by heading; Typst files without headings (templates, packages, slides) are skipped.
 
@@ -107,6 +110,15 @@ Input history is kept in `~/.local/state/ezra/`.
 
 Values after password-like keywords (`密碼：`, `password=`, `token:`, `api key:` ...) are replaced with `[REDACTED]` before indexing. This is a safety net; keep secrets out of the docs in the first place.
 
+### GPU leases
+
+On the lab machine, experiments reserve GPU memory with a lease, and Ezra will not load its model into memory an experiment has reserved; it tells you who holds the GPU instead. See [`docs/gpu-lease.md`](docs/gpu-lease.md).
+
+```shell
+ezra-gpu run --vram 20G -- uv run train.py   # run an experiment under a 20 GiB lease
+ezra-gpu status                              # GPU memory, leases, loaded models
+```
+
 ### Evaluations
 
 ```shell
@@ -118,13 +130,16 @@ uv run python evals/retrieval.py      # lab docs retrieval quality; needs EZRA_K
 
 ```
 deploy/ollama/      Modelfiles that build the `ezra` model per machine
+deploy/tmpfiles.d/  Creates the shared /run/gpu-leases directory
 src/ezra/
   cli.py            Terminal UI (rich + prompt_toolkit), `ezra` entry point
   agent/            Tool loop, system prompt, permissions, settings, tools
   knowledge/        Lab docs parsing, redaction, hybrid retrieval index
+  gpu/              GPU leases, VRAM checks, `ezra-gpu` command
   llm/              OpenAI-compatible client, env config, smoke test
 evals/              Tool-calling and retrieval evaluations
 docs/design.md      Target architecture, constraints, roadmap
+docs/gpu-lease.md   GPU lease contract shared with the Lab Server project
 ```
 
 ## Development

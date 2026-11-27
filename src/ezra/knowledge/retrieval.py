@@ -9,6 +9,7 @@ from typing import Dict, List, Optional, Tuple
 
 import openai
 
+from ezra.gpu import GpuGate
 from ezra.llm import LLMClient
 
 from .documents import Chunk, iter_documents, load_chunks
@@ -102,8 +103,15 @@ class Hit:
 
 
 class KnowledgeBase:
-    def __init__(self, llm: LLMClient, paths: List[Path], index_path: Path):
+    def __init__(
+        self,
+        llm: LLMClient,
+        paths: List[Path],
+        index_path: Path,
+        gate: Optional[GpuGate] = None,
+    ):
         self.llm = llm
+        self.gate = gate
         self.paths = paths
         self.index_path = index_path
         self.chunks: List[Chunk] = []
@@ -162,7 +170,17 @@ class KnowledgeBase:
             # A read-only shared index still works from memory for this session.
             self.save_error = f"Could not save the index to {self.index_path}: {e}"
 
+    def gpu_busy(self) -> str:
+        if self.gate is None:
+            return ""
+        reason = self.gate.check(self.model, "EZRA_EMBEDDING_VRAM_MIB")
+        return f"GPU busy, using keyword search only. {reason}" if reason else ""
+
     def _embed_chunks(self) -> Optional[List[List[float]]]:
+        busy = self.gpu_busy()
+        if busy:
+            self.notice = busy
+            return None
         vectors: List[List[float]] = []
         try:
             for start in range(0, len(self.chunks), EMBED_BATCH):
@@ -194,6 +212,9 @@ class KnowledgeBase:
     def dense_scores(self, query: str) -> Tuple[Optional[List[float]], str]:
         if not self.vectors:
             return None, self.notice
+        busy = self.gpu_busy()
+        if busy:
+            return None, busy
         try:
             q = normalize(self.llm.embed([query_prompt(self.model, query)])[0])
         except openai.OpenAIError as e:

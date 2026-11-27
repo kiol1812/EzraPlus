@@ -1,6 +1,7 @@
 import json
 from typing import Any, Dict, List, Optional, Protocol, Tuple
 
+from ezra.gpu import GpuGate
 from ezra.llm import ChatResult, LLMClient, ToolCall
 from ezra.llm.client import Message
 
@@ -44,8 +45,10 @@ class Agent:
         tools: List[Tool],
         system_prompt: str,
         permissions: Optional[Permissions] = None,
+        gate: Optional[GpuGate] = None,
     ):
         self.llm = llm
+        self.gate = gate
         self.tools = {tool.name: tool for tool in tools}
         self.permissions = permissions or Permissions()
         self.system_prompt = system_prompt
@@ -61,6 +64,8 @@ class Agent:
 
         try:
             for _ in range(MAX_STEPS):
+                if self.gate:
+                    self.gate.ensure(self.llm.config.model, "EZRA_MODEL_VRAM_MIB")
                 ui.begin_response()
                 try:
                     result = self.llm.stream_chat(

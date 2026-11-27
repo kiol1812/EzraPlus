@@ -12,6 +12,7 @@ dependencies = [
 
 [project.scripts]
 ezra = "ezra.cli:main"
+ezra-gpu = "ezra.gpu.cli:main"
 
 [build-system]
 requires = ["hatchling"]

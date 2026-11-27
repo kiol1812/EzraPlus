@@ -20,6 +20,7 @@ from ezra.agent import Agent, build_system_prompt
 from ezra.agent.permissions import Approval, Choice, Permissions
 from ezra.agent.settings import load_settings, project_root
 from ezra.agent.tools import ALL_TOOLS, ToolKind, make_search_tool
+from ezra.gpu import GpuBusy, GpuGate
 from ezra.knowledge import KnowledgeBase, default_index_path, knowledge_paths
 from ezra.llm import LLMClient
 
@@ -147,6 +148,9 @@ def run_turn(agent: Agent, ui: TerminalUI, console: Console, text: str) -> bool:
     except KeyboardInterrupt:
         ui.end_response()
         console.print("[yellow]Interrupted.[/]")
+    except GpuBusy as e:
+        ui.end_response()
+        console.print(f"[yellow]{escape(str(e))}[/]")
     except openai.APIConnectionError:
         ui.end_response()
         console.print(
@@ -260,16 +264,19 @@ def main() -> None:
     permissions = Permissions(settings, root)
 
     llm = LLMClient()
+    gate = GpuGate.from_env(llm.config.base_url)
     tools = list(ALL_TOOLS)
     knowledge = None
     if knowledge_paths():
-        knowledge = KnowledgeBase(llm, knowledge_paths(), default_index_path())
+        knowledge = KnowledgeBase(llm, knowledge_paths(), default_index_path(), gate)
         tools.append(make_search_tool(knowledge))
 
     if args.index:
         sys.exit(rebuild_index(knowledge, console))
 
-    agent = Agent(llm, tools, build_system_prompt(knowledge is not None), permissions)
+    agent = Agent(
+        llm, tools, build_system_prompt(knowledge is not None), permissions, gate
+    )
     ui = TerminalUI(console)
 
     if args.prompt is not None:
