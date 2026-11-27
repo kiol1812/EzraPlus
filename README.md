@@ -115,8 +115,8 @@ Values after password-like keywords (`密碼：`, `password=`, `token:`, `api ke
 On the lab machine, experiments reserve GPU memory with a lease, and Ezra will not load its model into memory an experiment has reserved; it tells you who holds the GPU instead. See [`docs/gpu-lease.md`](docs/gpu-lease.md).
 
 ```shell
-ezra-gpu run --vram 20G -- uv run train.py   # run an experiment under a 20 GiB lease
-ezra-gpu status                              # GPU memory, leases, loaded models
+gpu-lease run --vram 20G -- uv run train.py   # run an experiment under a 20 GiB lease
+gpu-lease status                              # GPU memory and live leases
 ```
 
 ### Evaluations
@@ -135,7 +135,7 @@ src/ezra/
   cli.py            Terminal UI (rich + prompt_toolkit), `ezra` entry point
   agent/            Tool loop, system prompt, permissions, settings, tools
   knowledge/        Lab docs parsing, redaction, hybrid retrieval index
-  gpu/              GPU leases, VRAM checks, `ezra-gpu` command
+  gpu/              GPU leases (`gpu-lease`, stdlib only), VRAM checks for Ezra
   llm/              OpenAI-compatible client, env config, smoke test
 evals/              Tool-calling and retrieval evaluations
 docs/design.md      Target architecture, constraints, roadmap

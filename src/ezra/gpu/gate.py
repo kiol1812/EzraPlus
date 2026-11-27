@@ -1,10 +1,19 @@
 import os
+import urllib.error
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
-from . import ollama
-from .leases import Lease, active_leases, lease_dir
-from .nvidia import GpuMemory, gpu_memory
+from .gpu_lease import (
+    MIB,
+    GpuMemory,
+    Lease,
+    active_leases,
+    gpu_memory,
+    lease_dir,
+    ollama_loaded,
+    ollama_request,
+    ollama_root,
+)
 
 # Weights on disk understate what a loaded model takes (KV cache, buffers).
 SIZE_FACTOR = 1.2
@@ -13,6 +22,22 @@ SIZE_OVERHEAD_MIB = 512
 
 class GpuBusy(Exception):
     """The GPU is reserved for experiments and the model does not fit."""
+
+
+def full_name(model: str) -> str:
+    return model if ":" in model else f"{model}:latest"
+
+
+def model_size_mib(root: str, model: str) -> Optional[int]:
+    """Size of the model's weights on disk, or None if unknown."""
+    try:
+        models = ollama_request(root, "/api/tags").get("models", [])
+    except (OSError, ValueError, urllib.error.URLError):
+        return None
+    for m in models:
+        if m["name"] == full_name(model):
+            return m.get("size", 0) // MIB
+    return None
 
 
 @dataclass(frozen=True)
@@ -34,24 +59,19 @@ class Snapshot:
         total = self.memory.total_mib
         return min(self.memory.free_mib, total - self.reserved_mib - self.ollama_mib)
 
-    def experiment_headroom(self) -> int:
-        """VRAM a new experiment may reserve; Ollama models can be unloaded for it."""
-        total = self.memory.total_mib
-        return min(self.memory.free_mib + self.ollama_mib, total - self.reserved_mib)
-
 
 def take_snapshot(root: str) -> Optional[Snapshot]:
     memory = gpu_memory()
     if memory is None:
         return None
-    return Snapshot(memory, active_leases(), ollama.loaded_models(root))
+    return Snapshot(memory, active_leases(), ollama_loaded(root))
 
 
 class GpuGate:
     """Refuses to load a model onto a GPU that experiments have reserved."""
 
     def __init__(self, base_url: str):
-        self.root = ollama.api_root(base_url)
+        self.root = ollama_root(base_url)
 
     @classmethod
     def from_env(cls, base_url: str) -> Optional["GpuGate"]:
@@ -61,7 +81,7 @@ class GpuGate:
     def required_mib(self, model: str, env_var: str) -> Optional[int]:
         if os.getenv(env_var):
             return int(os.environ[env_var])
-        size = ollama.model_size_mib(self.root, model)
+        size = model_size_mib(self.root, model)
         if size is None:
             return None
         return int(size * SIZE_FACTOR) + SIZE_OVERHEAD_MIB
@@ -69,7 +89,7 @@ class GpuGate:
     def check(self, model: str, env_var: str) -> Optional[str]:
         """Return why the model cannot be loaded now, or None if it may run."""
         snapshot = take_snapshot(self.root)
-        if snapshot is None or ollama.full_name(model) in snapshot.ollama_models:
+        if snapshot is None or full_name(model) in snapshot.ollama_models:
             return None
         if not snapshot.leases:
             return None

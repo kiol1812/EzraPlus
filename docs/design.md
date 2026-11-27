@@ -44,7 +44,7 @@ Status: draft, core decisions settled (see [Decisions](#decisions)). The lab ser
  └─────────────────────────────────────────────┘
 ```
 
-- **Inference service**: one Ollama instance per machine under the shared `user` account, as a systemd user service with lingering enabled so it survives logouts. It binds to `127.0.0.1` only.
+- **Inference service**: one Ollama instance per machine, run by the distribution's system service (Arch `ollama-cuda`, as the `ollama` system user), so it starts at boot without lingering. It binds to `127.0.0.1` only; Gitea job containers never talk to it directly.
 - **Agent client** (`ezra`) is started by each user in their own terminal. It holds the conversation, the tool loop, permission prompts, and per-user session state under `~/.local/state/ezra`. Tools run as that user, so Linux permissions isolate users from each other without any extra mechanism.
 - **Knowledge index**: a JSON index built from the lab docs (see [Knowledge base](#knowledge-base-hybrid-retrieval-over-the-lab-docs)). The agent calls it through the `search_lab_docs` tool instead of always prepending retrieved context.
 
@@ -56,12 +56,11 @@ Running the whole agent centrally under `user` was rejected. Tools would execute
 
 The model is loaded on the first request and unloaded after 10 minutes idle (`OLLAMA_KEEP_ALIVE=10m`). Experiments always win:
 
-1. An experiment takes a **GPU lease**: a JSON file (user, PID, reserved VRAM, command, start time) in the sticky, tmpfs directory `/run/gpu-leases/`. The reference writer `ezra-gpu run --vram 20G -- <cmd>` admits the experiment if it fits, unloads Ollama models only when it would not fit otherwise, and removes the lease when the command exits. The `uv run` wrapper and Gitea Actions jobs call it.
+1. An experiment takes a **GPU lease**: a JSON file in the sticky, tmpfs directory `/run/gpu-leases/`, live while its holder keeps an exclusive `flock` on it. The writer `gpu-lease run --vram 20G -- <cmd>` admits the experiment against the other reservations, waits until the memory is really free (Ollama models are unloaded for it), and passes the locked file to the command, so the lease lasts exactly as long as the experiment.
 2. Before every model call, the agent client checks the leases against `nvidia-smi`. A model that is not loaded may load only if it fits in `min(free VRAM, total − reserved − Ollama's current use)`; otherwise the turn ends with a message naming who holds the GPU. There is no fallback to a smaller model or CPU. The embedding model follows the same rule and falls back to keyword search.
-3. A lease whose PID no longer exists is stale and ignored; writers delete their own stale leases.
-4. The model's VRAM need comes from `EZRA_MODEL_VRAM_MIB` / `EZRA_EMBEDDING_VRAM_MIB`, or is estimated as 1.2 × the weights on disk + 512 MiB. Measure the real values on the lab machine and set them.
+3. The model's VRAM need comes from `EZRA_MODEL_VRAM_MIB` / `EZRA_EMBEDDING_VRAM_MIB`, or is estimated as 1.2 × the weights on disk + 512 MiB. Measure the real values on the lab machine and set them.
 
-The full contract is in [`gpu-lease.md`](gpu-lease.md). Experiments that skip the wrapper are not protected. The check lives in the client: all lab members are trusted, so a bypass is not a concern; if races between clients become a problem, the check moves into a thin proxy in front of Ollama. Without the lease directory (development laptops), no checks run.
+The full contract is in [`gpu-lease.md`](gpu-lease.md). PID-based liveness (the first version) was replaced by `flock` because Gitea jobs run in containers with their own PID namespace. Experiments that skip the lease are not protected. The check lives in the client: all lab members are trusted, so a bypass is not a concern; if races between clients become a problem, the check moves into a thin proxy in front of Ollama. Without the lease directory (development laptops), no checks run.
 
 ### Inference engine: Ollama
 
@@ -107,12 +106,32 @@ Rules live in `~/.config/ezra/settings.json` (user) and `<project>/.ezra/setting
 
 The RAG version (FastAPI web UI, ChromaDB, E5 embeddings, PDF parsing, LangChain agent) has been removed; it remains in git history. The terminal agent covers chat, and `search_lab_docs` covers retrieval. Runtime dependencies are now `openai`, `rich` and `prompt-toolkit`.
 
+### No MCP servers
+
+Gitea and W&B are not connected through MCP. A 12B model picks the wrong tool more often as the tool list grows, and every tool schema costs context. `run_shell` with `git` and `curl` against the Gitea API, plus the lab guides and templates in the knowledge base, covers what members need.
+
+### Lab resource management: Actions first, leases everywhere
+
+Real experiments go through Gitea Actions, whose runner (`capacity: 1`) is the queue; quick tests may still run directly on the host. Both take GPU leases, so members, jobs and the agent see the same picture:
+
+- **Leases** are held with `flock` rather than tracked by PID, so they work from Gitea job containers (bind-mounted `/run/gpu-leases`), end automatically when the holder dies, and are immune to PID reuse. The writer is a stdlib-only single file (`gpu-lease`) that can be mounted into job containers.
+- **`lab-status`**, a host service run as `user`, serves a resource page and JSON API, samples GPU / CPU / RAM and per-process usage into SQLite, logs events, unloads Ollama models when a new lease needs the space, and removes stale leases. GPU processes without a lease are recorded as unregistered, with their reservation unknown.
+- **`uv` / `python` wrappers** on the host check resources for every session (not only SSH): `GPU=20G uv run train.py` takes a lease, otherwise low resources trigger a warning and a y/N prompt (no prompt without a terminal).
+- **`/etc/lab/lab.env`** is the single source for the lab address and ports (`LAB_HOST`, `GITEA_PORT`, ...). Ezra, `lab-status`, the wrappers and the knowledge base (`${VAR}` substitution at index time) read it; the few places that cannot (Gitea variables, ufw) are listed in the deployment checklist.
+- **W&B in workflows**: each member stores `WANDB_API_KEY` as a user-level Gitea Actions secret (masked in logs); `WANDB_BASE_URL` is an instance-level variable.
+
 ## Roadmap
 
 1. Clean up the repository and docs. (done)
 2. Model backend: OpenAI-compatible client against Ollama + `gemma-4-12b-it`; verify on the laptop. (done)
 3. Terminal agent client: tool loop, file and shell tools, permission prompts, settings files; early tool-calling evaluation. (done)
 4. Lab knowledge index from the Lab Server docs, exposed as a retrieval tool. (done)
-5. GPU lease: contract in `docs/gpu-lease.md`, client-side check, reference writer `ezra-gpu`. (done; the Lab Server `uv run` wrapper and the Gitea runner still need to call it)
-6. Deploy on the lab machine: Ollama service, lease integration with `uv run`, per-user install instructions.
-7. Lab guides and templates for Gitea Actions, Dockerfiles and W&B logging: write them in an untracked folder in this repository to test QA and editing behaviour, extend the knowledge base to index template files (`Dockerfile`, YAML, Python) as well as `.md` / `.typ`, then move them to `/srv/lab-docs/` on the lab machine: owned by `user`, readable by every member (home directories are not), with `EZRA_KNOWLEDGE_PATHS=/srv/lab-docs` and a shared index such as `EZRA_KNOWLEDGE_INDEX=/srv/ezra/knowledge.json` that `user` rebuilds and members only read.
+5. GPU lease, first version: contract in `docs/gpu-lease.md`, client-side check, reference writer. (done; superseded by 6A)
+6. Lab resource management (see [Lab resource management](#lab-resource-management-actions-first-leases-everywhere)):
+   - A. Leases on `flock`, stdlib-only `gpu-lease` writer usable inside job containers, waiting for headroom after taking the lease. (done)
+   - B. `/etc/lab/lab.env` loader and template, `${VAR}` substitution in the knowledge base.
+   - C. `lab-status` service: resource page, JSON API, SQLite history and event log, Ollama unloading, stale lease cleanup, optional Gitea Actions queue.
+   - D. `uv` / `python` wrappers on the host.
+   - E. Ezra integration: `gpu_status` tool, page link in GPU-busy messages, system prompt guidance (training goes through Gitea Actions).
+7. Deploy on the lab machine, using an untracked `local/` folder in this repository for test material: Ollama system service, tmpfiles, runner mounting the lease directory, ufw, `lab.env`, per-user install, an end-to-end Gitea Actions run with W&B (secrets + variable), measured VRAM needs, and an IP change checklist.
+8. Lab guides and templates for Gitea Actions, Dockerfiles and W&B logging: write them in an untracked folder in this repository to test QA and editing behaviour, extend the knowledge base to index template files (`Dockerfile`, YAML, Python) as well as `.md` / `.typ`, then move them to `/srv/lab-docs/` on the lab machine: owned by `user`, readable by every member (home directories are not), with `EZRA_KNOWLEDGE_PATHS=/srv/lab-docs` and a shared index such as `EZRA_KNOWLEDGE_INDEX=/srv/ezra/knowledge.json` that `user` rebuilds and members only read.
