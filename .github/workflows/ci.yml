@@ -18,15 +18,6 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-
-      - name: Install Typstyle
-        run: |
-          cargo install typstyle || (wget https://github.com/Enter-tainer/typstyle/releases/latest/download/typstyle-x86_64-unknown-linux-musl -O typstyle && chmod +x typstyle && sudo mv typstyle /usr/local/bin/)
-
       - name: Run pre-commit
         uses: pre-commit/action@v3.0.1
         with:

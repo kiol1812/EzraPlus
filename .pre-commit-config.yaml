@@ -17,7 +17,7 @@ repos:
         language_version: python3.11
         args: ["--target-version", "py311"]
 
-  # --- 3. React / TypeScript / Markdown: 格式化 (Prettier) ---
+  # --- 3. Markdown / JSON / CSS: 格式化 (Prettier) ---
   - repo: https://github.com/pre-commit/mirrors-prettier
     rev: v4.0.0-alpha.8
     hooks:
@@ -28,23 +28,7 @@ repos:
           - prettier
           - "@types/node"
 
-  # --- 4. Typst: 格式化 (Typstyle) ---
-  # - repo: https://github.com/Enter-tainer/typstyle
-  #   rev: v0.14.4
-  #   hooks:
-  #     - id: typstyle
-  #       args: ["--locked"]
-
-  # --- 4. Typst: 格式化 (Typstyle) 直接用系統已有的 (貢獻者請先自行安裝) ---
-  - repo: local
-    hooks:
-      - id: typstyle
-        name: typstyle
-        entry: typstyle
-        language: system
-        files: \.typ$
-
-  # --- 5. 通用檢查: 檢查語法錯誤、結尾空格等 ---
+  # --- 4. 通用檢查: 檢查語法錯誤、結尾空格等 ---
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
