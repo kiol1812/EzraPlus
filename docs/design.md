@@ -1,0 +1,106 @@
+# Design
+
+Status: draft, core decisions settled (see [Decisions](#decisions)). The lab server management architecture this agent serves is itself still being planned (see the Lab Server document in `typst_playground/server`).
+
+## Goals
+
+1. **Lab QA**: answer questions about the lab server: account creation, remote desktop, Gitea Actions workflows, the `uv` / Safe Python policy, and so on. The answers are grounded in the lab documentation.
+2. **Coding agent**: help a user inside their own workspace in the style of Claude Code. The agent reads and edits files in the current project, runs commands, and explains failures, with the user approving actions.
+3. **Multi-user**: every lab member uses it from their own Linux account at the same time, locally or over RDP.
+
+## Constraints
+
+| Constraint                                                        | Consequence                                                                                                                                                                      |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One RTX 5090 (32 GB) shared with members' experiments             | The model must not starve training jobs. Load it on demand and unload it when idle, and make it visible to the Safe Python resource check.                                       |
+| Several users at once                                             | Use one shared inference backend that queues or batches requests, never one model copy per user.                                                                                 |
+| Tools must act with the invoking user's permissions               | Run the agent loop and its tools in the user's own process. Only inference is shared.                                                                                            |
+| Developed on a laptop, deployed by `git clone` on the lab machine | Configure the model backend through an endpoint and model name (OpenAI-compatible API), so the same code runs against a small local model on the laptop and the 5090 in the lab. |
+| Lab docs contain sensitive values (passwords, IPs)                | Strip credentials before indexing. The QA corpus is readable by every user.                                                                                                      |
+
+## Architecture
+
+```
+ alice (own account)         bob (own account)
+ ┌──────────────────┐        ┌──────────────────┐
+ │ ezra CLI         │        │ ezra CLI         │   agent loop + tools
+ │ cwd = ~/proj     │        │ cwd = ~/exp      │   run as the user
+ └──┬───────────┬───┘        └──┬───────────┬───┘
+    │           │ retrieval     │           │
+    │           ▼ (read-only)   │           ▼
+    │   ┌──────────────────────────────────────┐
+    │   │ lab knowledge index (shared)         │
+    │   └──────────────────────────────────────┘
+    │ check GPU lease, then HTTP 127.0.0.1
+    ▼                           ▼
+ ┌─────────────────────────────────────────────┐
+ │ Ollama  (shared `user` account)             │   OpenAI-compatible API
+ │ gemma-4-12b-it GGUF, keep_alive 10m         │   OLLAMA_NUM_PARALLEL slots
+ └─────────────────────────────────────────────┘
+    ▲ unload (keep_alive 0) when a lease is granted
+ ┌──┴──────────────────────────────────────────┐
+ │ uv run resource check (Safe Python)         │   writes / clears GPU lease
+ └─────────────────────────────────────────────┘
+```
+
+- **Inference service**: one Ollama instance per machine under the shared `user` account, as a systemd user service with lingering enabled so it survives logouts. It binds to `127.0.0.1` only.
+- **Agent client** (`ezra`) is started by each user in their own terminal. It holds the conversation, the tool loop, permission prompts, and per-user session state under `~/.local/state/ezra`. Tools run as that user, so Linux permissions isolate users from each other without any extra mechanism.
+- **Knowledge index** replaces the current per-upload ChromaDB store with an index built from the lab docs, credentials stripped. The agent calls it as a retrieval tool instead of always prepending retrieved context.
+
+Running the whole agent centrally under `user` was rejected. Tools would execute as `user`, so they could not touch members' files without loosening permissions, and they could reach other members' files.
+
+## Decisions
+
+### GPU policy: idle unload, experiments take priority
+
+The model is loaded on the first request and unloaded after 10 minutes idle (`OLLAMA_KEEP_ALIVE=10m`). Experiments always win:
+
+1. When the `uv run` resource check admits a GPU job, it writes a **GPU lease** (owner, PID, requested VRAM, start time) to a shared, world-readable directory and asks Ollama to unload the model (`keep_alive: 0`).
+2. Before sending a request, the agent client reads the active leases and the free VRAM (`nvidia-smi`). If the model is not loaded and does not fit, the client refuses the request and tells the user the GPU is busy and who holds it. It does not fall back to a smaller model or CPU.
+3. A lease whose PID no longer exists is stale and is ignored. The resource check removes it on its next run.
+
+The check lives in the client for now. All lab members are trusted, so a bypass is not a concern; if races between clients become a problem, the check moves into a thin proxy in front of Ollama. The lease format is shared with the Lab Server project and must be agreed there.
+
+### Inference engine: Ollama
+
+Ollama has built-in idle unloading (`keep_alive`) and parallel slots (`OLLAMA_NUM_PARALLEL`), which match the GPU policy directly, and it pulls GGUF files straight from Hugging Face. The client only speaks the OpenAI-compatible API (`/v1/chat/completions`), so it can switch to llama.cpp server or vLLM later by changing the endpoint.
+
+### Model: `unsloth/gemma-4-12b-it-GGUF`
+
+Pulled from Hugging Face through Ollama, for example `ollama pull hf.co/unsloth/gemma-4-12b-it-GGUF:Q8_0`.
+
+| Machine                    | Default quant | Size    | Notes                                                      |
+| -------------------------- | ------------- | ------- | ---------------------------------------------------------- |
+| Lab, RTX 5090 (32 GB)      | `Q8_0`        | 12.7 GB | Leaves room for KV cache of several parallel slots         |
+| Laptop, GTX 1650 Ti (4 GB) | `Q4_K_M`      | 7.1 GB  | Partially offloaded to CPU; slow, but same model behaviour |
+
+The quant is a configuration value (model name in an environment variable), not hard-coded. Tool-calling reliability of the 12B model is the main risk; the agent loop needs a small tool-calling evaluation early on, and the model may be revisited based on it.
+
+### Agent framework: custom tool loop
+
+A small loop over the OpenAI-compatible API with tool calls, written in-house. A coding agent needs tight control over permission prompts, streaming, interruption, and context compaction, and LangChain / LangGraph abstractions get in the way of that. The LangChain dependencies are dropped once the loop replaces `basic_agent.py`.
+
+### Permission model: Claude Code style
+
+| Tool class                                    | Default              |
+| --------------------------------------------- | -------------------- |
+| Read file, list / search files, lab knowledge | Run without asking   |
+| Edit / write file                             | Ask for confirmation |
+| Shell command                                 | Ask for confirmation |
+
+Users can allow specific commands or tools per project in `.ezra/settings.json` (for example `uv run pytest`) and per user in `~/.config/ezra/settings.json`. Confirmation offers "allow once" and "always allow in this project".
+
+## Reuse from the RAG version
+
+- Keep: hybrid retrieval (`storage.py`: E5 dense + BM25 sparse), chunkers, PDF parsing. These move behind the retrieval tool.
+- Replace: `basic_agent.py` (LangChain + `ChatOllama`) becomes the custom tool loop on the OpenAI-compatible API; the always-retrieve chat endpoint goes away.
+- Undecided: the web UI (`pages/`). The coding agent needs a terminal client; the web UI may stay as a QA-only or knowledge base admin front end.
+
+## Roadmap
+
+1. Clean up the repository and docs.
+2. Model backend: OpenAI-compatible client against Ollama + `gemma-4-12b-it`; verify on the laptop.
+3. Terminal agent client: tool loop, file and shell tools, permission prompts, settings files; early tool-calling evaluation.
+4. Lab knowledge index from the Lab Server docs, exposed as a retrieval tool.
+5. GPU lease: agree on the format with the Lab Server project, implement the client-side check.
+6. Deploy on the lab machine: Ollama service, lease integration with `uv run`, per-user install instructions.
