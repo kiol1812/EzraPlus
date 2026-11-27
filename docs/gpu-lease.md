@@ -77,7 +77,7 @@ gpu-lease run --vram 20G -- uv run train.py   # reserve 20 GiB for the command
 gpu-lease run -- uv run train.py              # without --vram: reserve the whole GPU
 gpu-lease run --vram 8G --wait 300 -- ...     # wait up to 5 minutes for the memory
 gpu-lease status                              # GPU memory and live leases
-gpu-lease free                                # MiB a new experiment could use: min(total - used, total - reserved)
+gpu-lease free                                # MiB a new experiment could use: min(total - used + ollama, total - reserved)
 ```
 
 It exits with the command's exit code (`128 + N` if the command was killed by signal N), or 75 if the GPU is busy. SIGTERM, which Gitea Actions sends when a job is cancelled, is forwarded to the command.

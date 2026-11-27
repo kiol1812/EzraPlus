@@ -352,13 +352,16 @@ def run(vram: Optional[str], wait: float, command: List[str]) -> int:
 
 
 def free() -> int:
-    """Print the MiB a new experiment could use: actual free memory, capped by what
-    the live leases have not reserved. Used by the uv / python wrappers."""
+    """Print the MiB a new experiment could use: free memory plus what Ollama would
+    give up, capped by what the live leases have not reserved. Used by the wrappers."""
     memory = gpu_memory()
     if memory is None:
         return 1
     reserved = sum(lease.vram_mib for lease in active_leases())
-    print(max(min(memory.free_mib, memory.total_mib - reserved), 0))
+    # Ollama models are unloaded for an experiment, so their memory counts as free.
+    # From a job container Ollama is unreachable and this stays conservative.
+    ollama = sum(ollama_loaded(ollama_root()).values())
+    print(max(min(memory.free_mib + ollama, memory.total_mib - reserved), 0))
     return 0
 
 

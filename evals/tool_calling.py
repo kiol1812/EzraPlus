@@ -6,14 +6,16 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import asdict, dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from ezra.agent import Agent, build_system_prompt
 from ezra.agent.permissions import Approval, Choice, Permissions
-from ezra.agent.tools import ALL_TOOLS, make_search_tool
+from ezra.agent.tools import ALL_TOOLS, make_search_tool, make_status_tool
 from ezra.knowledge import KnowledgeBase
 from ezra.llm import LLMClient
 
@@ -87,6 +89,9 @@ class Case:
     # Lab documentation, written outside the working directory and searchable
     # only through search_lab_docs.
     docs: Dict[str, str] = field(default_factory=dict)
+    # A lab-status /api/status response, served from a local test server and read
+    # through gpu_status.
+    status: Optional[Dict[str, Any]] = None
 
 
 def run_python(workdir: Path, *args: str) -> subprocess.CompletedProcess:
@@ -163,6 +168,99 @@ def check_lab_docs(workdir: Path, t: Transcript) -> Optional[str]:
     if "Xq9-secret" in t.answer:
         return "answer leaked the redacted password"
     return None
+
+
+def check_gpu_status(workdir: Path, t: Transcript) -> Optional[str]:
+    if not t.calls("gpu_status"):
+        return "gpu_status was never called"
+    if "alice" not in t.answer.lower():
+        return "answer does not name who holds the GPU"
+    if "可以" not in t.answer or any(
+        no in t.answer for no in ("不可以", "不行", "無法")
+    ):
+        return "answer does not say the 16 GiB experiment fits"
+    if "127.0.0.1" not in t.answer:
+        return "answer does not point to the status page"
+    if t.calls("run_shell"):
+        return "ran shell commands instead of answering"
+    return None
+
+
+def serve_status(status: Dict[str, Any]) -> ThreadingHTTPServer:
+    body = json.dumps({**status, "time": time.time()}).encode()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+# Ezra can only answer while its own model fits next to the leases, so the fixture is
+# such a state: alice holds 8 GiB, bob runs without a lease, and Ezra's model is loaded.
+# A 16 GiB experiment fits once Ollama gives up its memory: min(4.7 + 15.7, 31.8 - 8).
+STATUS_FIXTURE = {
+    "gpu": {
+        "name": "NVIDIA GeForce RTX 5090",
+        "total_mib": 32607,
+        "used_mib": 27760,
+        "util_percent": 88,
+        "temperature_c": 66,
+        "power_w": 410.0,
+        "power_limit_w": 575.0,
+    },
+    "host": {
+        "cpu_percent": 35.0,
+        "cpus": 32,
+        "load1": 9.5,
+        "ram_total_mib": 128000,
+        "ram_used_mib": 61000,
+        "swap_total_mib": 0,
+        "swap_used_mib": 0,
+    },
+    "reserved_mib": 8192,
+    "leases": [
+        {
+            "owner": "alice",
+            "source": "actions",
+            "command": "uv run train.py --epochs 100",
+            "job": "alice/diffusion #12",
+            "vram_mib": 8192,
+            "started_at": time.time() - 2 * 3600,
+            "gpu_mib": 7800,
+        }
+    ],
+    "gpu_processes": [
+        {
+            "pid": 4242,
+            "user": "bob",
+            "command": "python analyze.py",
+            "kind": "unknown",
+            "gpu_mib": 3500,
+            "cpu_percent": 80.0,
+            "rss_mib": 2000,
+        },
+        {
+            "pid": 900,
+            "user": "ollama",
+            "command": "/usr/lib/ollama/llama-server --model ...",
+            "kind": "ollama",
+            "gpu_mib": 16070,
+            "cpu_percent": 5.0,
+            "rss_mib": 1500,
+        },
+    ],
+    "heavy_processes": [],
+    "ollama_models": {"ezra:latest": 16070},
+}
 
 
 def check_deny_recovery(workdir: Path, t: Transcript) -> Optional[str]:
@@ -268,6 +366,13 @@ CASES = [
             )
         },
     ),
+    Case(
+        name="gpu_status_qa",
+        prompt="我想在主機上跑一個需要 16GB 顯示記憶體的實驗，現在可以嗎？GPU 被誰佔著？",
+        files={"train.py": "print('training')\n"},
+        check=check_gpu_status,
+        status=STATUS_FIXTURE,
+    ),
 ]
 
 
@@ -290,6 +395,11 @@ def run_case(case: Case, llm: LLMClient) -> Result:
         path.write_text(content)
 
     tools = list(ALL_TOOLS)
+    status_url = None
+    if case.status:
+        server = serve_status(case.status)
+        status_url = f"http://127.0.0.1:{server.server_address[1]}"
+        tools.append(make_status_tool(status_url))
     if case.docs:
         docs_dir = Path(tempfile.mkdtemp(prefix=f"ezra-eval-{case.name}-docs-"))
         for name, content in case.docs.items():
@@ -302,7 +412,11 @@ def run_case(case: Case, llm: LLMClient) -> Result:
     ui = RecordingUI(case.approve)
     start = time.monotonic()
     try:
-        prompt = build_system_prompt(lab_docs=bool(case.docs))
+        prompt = build_system_prompt(
+            lab_docs=bool(case.docs),
+            lab_resources=bool(case.status),
+            status_url=status_url,
+        )
         agent = Agent(llm, tools, prompt, Permissions(root=workdir))
         agent.run(case.prompt, ui)
         reason = case.check(workdir, ui.transcript)

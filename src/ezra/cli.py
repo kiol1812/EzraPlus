@@ -20,8 +20,10 @@ from ezra import labenv
 from ezra.agent import Agent, build_system_prompt
 from ezra.agent.permissions import Approval, Choice, Permissions
 from ezra.agent.settings import load_settings, project_root
-from ezra.agent.tools import ALL_TOOLS, ToolKind, make_search_tool
+from ezra.agent.tools import ALL_TOOLS, ToolKind, make_search_tool, make_status_tool
+from ezra.agent.tools.lab import status_report
 from ezra.gpu import GpuBusy, GpuGate
+from ezra.gpu.gpu_lease import lease_dir
 from ezra.knowledge import KnowledgeBase, default_index_path, knowledge_paths
 from ezra.llm import LLMClient
 
@@ -142,16 +144,31 @@ class TerminalUI:
         return text
 
 
-def run_turn(agent: Agent, ui: TerminalUI, console: Console, text: str) -> bool:
+def show_busy(busy: GpuBusy, console: Console, status_url: Optional[str]) -> None:
+    """Explain why Ezra cannot answer, and show who holds the GPU without the model."""
+    console.print(
+        f"[yellow]Ezra 目前無法載入模型：需要約 {busy.need_mib / 1024:.1f} GiB 的 GPU 記憶體，"
+        f"扣除實驗的保留量後只剩 {busy.headroom_mib / 1024:.1f} GiB。實驗結束後再試。[/]"
+    )
+    console.print(escape(status_report(status_url)), highlight=False)
+
+
+def run_turn(
+    agent: Agent,
+    ui: TerminalUI,
+    console: Console,
+    text: str,
+    status_url: Optional[str] = None,
+) -> bool:
     try:
         agent.run(text, ui)
         return True
     except KeyboardInterrupt:
         ui.end_response()
         console.print("[yellow]Interrupted.[/]")
-    except GpuBusy as e:
+    except GpuBusy as busy:
         ui.end_response()
-        console.print(f"[yellow]{escape(str(e))}[/]")
+        show_busy(busy, console, status_url)
     except openai.APIConnectionError:
         ui.end_response()
         console.print(
@@ -180,7 +197,9 @@ def show_permissions(permissions: Permissions, console: Console) -> None:
         console.print(f"[bold]{title}[/] {escape(listed)}")
 
 
-def repl(agent: Agent, ui: TerminalUI, console: Console) -> None:
+def repl(
+    agent: Agent, ui: TerminalUI, console: Console, status_url: Optional[str] = None
+) -> None:
     bindings = KeyBindings()
 
     @bindings.add("escape", "enter")
@@ -193,7 +212,8 @@ def repl(agent: Agent, ui: TerminalUI, console: Console) -> None:
 
     console.print(f"[bold]Ezra[/] [dim]· {agent.llm.config.model} · {Path.cwd()}[/]")
     console.print(
-        "[dim]/clear resets the conversation, /permissions lists rules, /exit quits, "
+        "[dim]/clear resets the conversation, /status shows GPU use, "
+        "/permissions lists rules, /exit quits, "
         "Esc+Enter inserts a newline.[/]\n"
     )
 
@@ -216,8 +236,12 @@ def repl(agent: Agent, ui: TerminalUI, console: Console) -> None:
         if text == "/permissions":
             show_permissions(agent.permissions, console)
             continue
+        if text == "/status":
+            # Answered without the model, so it works while the GPU is busy.
+            console.print(escape(status_report(status_url)), highlight=False)
+            continue
 
-        run_turn(agent, ui, console, text)
+        run_turn(agent, ui, console, text, status_url)
         console.print()
 
 
@@ -266,24 +290,33 @@ def main() -> None:
     permissions = Permissions(settings, root)
 
     llm = LLMClient()
-    gate = GpuGate.from_env(llm.config.base_url)
+    status_url = os.getenv("EZRA_STATUS_URL") or labenv.load().get("STATUS_URL")
+    gate = GpuGate.from_env(llm.config.base_url, status_url)
     tools = list(ALL_TOOLS)
     knowledge = None
     if knowledge_paths():
         knowledge = KnowledgeBase(llm, knowledge_paths(), default_index_path(), gate)
         tools.append(make_search_tool(knowledge))
+    # Resource tools only where the lab resource system exists.
+    lab_resources = bool(status_url) or lease_dir().is_dir()
+    if lab_resources:
+        tools.append(make_status_tool(status_url))
 
     if args.index:
         sys.exit(rebuild_index(knowledge, console))
 
     agent = Agent(
-        llm, tools, build_system_prompt(knowledge is not None), permissions, gate
+        llm,
+        tools,
+        build_system_prompt(knowledge is not None, lab_resources, status_url),
+        permissions,
+        gate,
     )
     ui = TerminalUI(console)
 
     if args.prompt is not None:
-        sys.exit(0 if run_turn(agent, ui, console, args.prompt) else 1)
-    repl(agent, ui, console)
+        sys.exit(0 if run_turn(agent, ui, console, args.prompt, status_url) else 1)
+    repl(agent, ui, console, status_url)
 
 
 if __name__ == "__main__":

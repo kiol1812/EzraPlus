@@ -54,6 +54,7 @@ set -Ux EZRA_KNOWLEDGE_PATHS "$HOME/Documents/typst_playground/server"  # lab do
 | `EZRA_EMBEDDING_MODEL`    | `embeddinggemma`               | Embedding model for lab docs search                          |
 | `EZRA_KNOWLEDGE_INDEX`    | `~/.cache/ezra/knowledge.json` | Index file; point it at a shared path in the lab             |
 | `EZRA_GPU_LEASE_DIR`      | `/run/gpu-leases`              | GPU lease directory; GPU checks are off if it does not exist |
+| `EZRA_STATUS_URL`         | `STATUS_URL` from `lab.env`    | lab-status page used by `gpu_status` and GPU-busy messages   |
 | `EZRA_MODEL_VRAM_MIB`     | estimated from the model size  | VRAM the chat model needs when loaded                        |
 | `EZRA_EMBEDDING_VRAM_MIB` | estimated from the model size  | VRAM the embedding model needs when loaded                   |
 
@@ -70,7 +71,7 @@ uv run python -m ezra.llm
 Start the terminal agent in the directory you want to work in:
 
 ```shell
-uv run ezra                 # interactive; /clear resets, /exit (or exit) quits, Esc+Enter inserts a newline
+uv run ezra                 # interactive; /clear resets, /status shows GPU use, /exit (or exit) quits, Esc+Enter inserts a newline
 uv run ezra -p "question"   # one prompt, then exit
 ```
 
@@ -80,6 +81,7 @@ Tools and permissions:
 | --------------------------------- | -------------------------- |
 | `read_file`, `list_files`, `grep` | Runs without asking        |
 | `search_lab_docs`                 | Runs without asking        |
+| `gpu_status`                      | Runs without asking        |
 | `edit_file`, `write_file`         | Shows a diff and asks      |
 | `run_shell` (bash)                | Shows the command and asks |
 
@@ -142,6 +144,10 @@ Without a terminal (for example Ezra's `run_shell`), the warning is printed and 
 - GPU memory, utilisation, temperature and power; host CPU, RAM and swap.
 - Live leases, every process using the GPU, and processes using at least about one CPU core or 4 GiB of RAM. Each process is **registered** (covered by a lease), **Ollama** (the agent's models), or **unregistered** (no lease; its reservation is unknown).
 - History charts, per-person usage for the last 7 days, and an event log (leases starting and ending, unregistered GPU or CPU use, Ollama models unloaded, stale leases removed), kept for 30 days in SQLite.
+
+Ezra's `gpu_status` tool reads `/api/status` (falling back to `nvidia-smi` and the leases when the service is down), so members can simply ask Ezra who is on the GPU or whether a run fits; answers link to the page. Counting Ollama's memory as free for a new experiment matters here: Ezra's own model is loaded while it answers, and is unloaded when an experiment takes a lease.
+
+When experiments leave no room for Ezra's model, Ezra cannot answer at all. It then says so and prints the same resource summary without the model, and `/status` shows it at any time. The tool and the lab guidance in Ezra's system prompt (training goes through Gitea Actions, short tests use `GPU=`) appear only where the lab resource system exists.
 
 It also keeps the lease directory tidy and unloads Ollama models when they sit in memory that leases have reserved, which job containers cannot do themselves. JSON is available at `/api/status`, `/api/history?hours=`, `/api/events?limit=` and `/api/usage?days=`.
 

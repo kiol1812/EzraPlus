@@ -23,6 +23,11 @@ SIZE_OVERHEAD_MIB = 512
 class GpuBusy(Exception):
     """The GPU is reserved for experiments and the model does not fit."""
 
+    def __init__(self, reason: str, need_mib: int, headroom_mib: int):
+        super().__init__(reason)
+        self.need_mib = need_mib
+        self.headroom_mib = headroom_mib
+
 
 def full_name(model: str) -> str:
     return model if ":" in model else f"{model}:latest"
@@ -70,13 +75,16 @@ def take_snapshot(root: str) -> Optional[Snapshot]:
 class GpuGate:
     """Refuses to load a model onto a GPU that experiments have reserved."""
 
-    def __init__(self, base_url: str):
+    def __init__(self, base_url: str, status_url: Optional[str] = None):
         self.root = ollama_root(base_url)
+        self.status_url = status_url
 
     @classmethod
-    def from_env(cls, base_url: str) -> Optional["GpuGate"]:
+    def from_env(
+        cls, base_url: str, status_url: Optional[str] = None
+    ) -> Optional["GpuGate"]:
         # No lease directory means the lease system is not installed on this machine.
-        return cls(base_url) if lease_dir().is_dir() else None
+        return cls(base_url, status_url) if lease_dir().is_dir() else None
 
     def required_mib(self, model: str, env_var: str) -> Optional[int]:
         if os.getenv(env_var):
@@ -86,8 +94,8 @@ class GpuGate:
             return None
         return int(size * SIZE_FACTOR) + SIZE_OVERHEAD_MIB
 
-    def check(self, model: str, env_var: str) -> Optional[str]:
-        """Return why the model cannot be loaded now, or None if it may run."""
+    def assess(self, model: str, env_var: str) -> Optional[GpuBusy]:
+        """None if the model may run now, otherwise why not."""
         snapshot = take_snapshot(self.root)
         if snapshot is None or full_name(model) in snapshot.ollama_models:
             return None
@@ -99,13 +107,21 @@ class GpuGate:
         if need <= headroom:
             return None
         holders = "; ".join(lease.describe() for lease in snapshot.leases)
-        return (
+        reason = (
             f"The GPU is reserved for experiments: {holders}. {model} needs about "
             f"{need / 1024:.1f} GiB but only {max(headroom, 0) / 1024:.1f} GiB is "
             "available. Try again after the experiment finishes."
         )
+        if self.status_url:
+            reason += f" Resource status: {self.status_url}"
+        return GpuBusy(reason, need, max(headroom, 0))
+
+    def check(self, model: str, env_var: str) -> Optional[str]:
+        """Return why the model cannot be loaded now, or None if it may run."""
+        busy = self.assess(model, env_var)
+        return str(busy) if busy else None
 
     def ensure(self, model: str, env_var: str) -> None:
-        reason = self.check(model, env_var)
-        if reason:
-            raise GpuBusy(reason)
+        busy = self.assess(model, env_var)
+        if busy:
+            raise busy
