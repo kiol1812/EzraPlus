@@ -173,6 +173,7 @@ The paths are host paths: the runner talks to the host's Docker through `/var/ru
 
 - Site Administration > Actions > Variables: `WANDB_BASE_URL` = `http://<LAB_HOST>:8080`. It is not secret, and one value serves everyone.
 - Each member, in their own Settings > Actions > Secrets: `WANDB_API_KEY` from their W&B account. Secrets are masked in logs, and user-level secrets reach all of that member's repositories. Instance-level secrets are not offered by Gitea, which is why this is per member.
+- Delete the old instance variable `WANDB_API_KEY` (Site Administration > Actions > Variables) once members have their own secrets: it holds the administrator's key, and variables are not masked in job logs.
 
 **Can job containers reach W&B?** The containers sit on a Docker network and reach port 8080 through the host. ufw may drop that traffic:
 
