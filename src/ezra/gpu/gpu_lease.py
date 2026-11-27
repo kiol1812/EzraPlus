@@ -351,6 +351,17 @@ def run(vram: Optional[str], wait: float, command: List[str]) -> int:
         release(path, fd)
 
 
+def free() -> int:
+    """Print the MiB a new experiment could use: actual free memory, capped by what
+    the live leases have not reserved. Used by the uv / python wrappers."""
+    memory = gpu_memory()
+    if memory is None:
+        return 1
+    reserved = sum(lease.vram_mib for lease in active_leases())
+    print(max(min(memory.free_mib, memory.total_mib - reserved), 0))
+    return 0
+
+
 def status() -> int:
     memory = gpu_memory()
     if memory:
@@ -374,6 +385,7 @@ def main() -> None:
     )
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("status", help="Show GPU memory and active leases.")
+    sub.add_parser("free", help="Print the MiB available to a new experiment.")
     run_parser = sub.add_parser("run", help="Run a command under a GPU lease.")
     run_parser.add_argument(
         "--vram",
@@ -390,6 +402,8 @@ def main() -> None:
 
     if args.action == "status":
         sys.exit(status())
+    if args.action == "free":
+        sys.exit(free())
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     try:
         sys.exit(run(args.vram, args.wait, command))

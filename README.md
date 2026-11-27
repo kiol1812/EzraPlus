@@ -123,6 +123,18 @@ gpu-lease run --vram 20G -- uv run train.py   # run an experiment under a 20 GiB
 gpu-lease status                              # GPU memory and live leases
 ```
 
+### `uv` and `python` on the lab machine
+
+`deploy/bin/lab-shim` is installed in `/usr/local/bin` as `uv`, `python` and `python3`, ahead of the real programs in `PATH`. It only looks at experiments, `uv run` and Python running a `.py` file or `-m` module; everything else passes straight through.
+
+```shell
+GPU=20G uv run train.py      # run under a 20 GiB GPU lease; nested uv / python calls inside it are not checked again
+uv run train.py              # warns when free GPU memory (after leases), CPU or RAM is short; asks y/N in a terminal
+LAB_SKIP_CHECK=1 uv run ...  # skip the check
+```
+
+Without a terminal (for example Ezra's `run_shell`), the warning is printed and the command runs. The thresholds are `SAFE_MIN_FREE_VRAM_MIB`, `SAFE_MAX_CPU_PERCENT` and `SAFE_MIN_FREE_RAM_MIB` in `lab.env`. A `uv` installed in `~/.local/bin` comes before `/usr/local/bin` in `PATH` and bypasses the wrapper, so members should use the system `uv`.
+
 ### Resource status page
 
 `lab-status` runs on the lab machine as a system service (account `labstatus`) and serves a page at `${STATUS_URL}` (port `STATUS_PORT`, default 8090):
@@ -152,6 +164,7 @@ deploy/ollama/      Modelfiles that build the `ezra` model per machine
 deploy/tmpfiles.d/  Creates the shared /run/gpu-leases directory
 deploy/sysusers.d/  Creates the labstatus system account
 deploy/systemd/     lab-status service unit
+deploy/bin/         lab-shim: the uv / python wrapper
 src/ezra/
   cli.py            Terminal UI (rich + prompt_toolkit), `ezra` entry point
   agent/            Tool loop, system prompt, permissions, settings, tools

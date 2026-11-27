@@ -132,7 +132,7 @@ Real experiments go through Gitea Actions, whose runner (`capacity: 1`) is the q
    - A. Leases on `flock`, stdlib-only `gpu-lease` writer usable inside job containers, waiting for headroom after taking the lease. (done)
    - B. `/etc/lab/lab.env` loader and template, `${VAR}` substitution in the knowledge base, `EZRA_*` lab-wide defaults. (done)
    - C. `lab-status` service: resource page, JSON API, SQLite history and event log, Ollama unloading, stale lease cleanup. (done; the Gitea Actions queue needs a Gitea token and is added during deployment)
-   - D. `uv` / `python` wrappers on the host.
+   - D. `uv` / `python` wrappers on the host (`deploy/bin/lab-shim`). (done)
    - E. Ezra integration: `gpu_status` tool, page link in GPU-busy messages, system prompt guidance (training goes through Gitea Actions).
 7. Deploy on the lab machine, using an untracked `local/` folder in this repository for test material: Ollama system service, tmpfiles, runner mounting the lease directory, ufw, `lab.env`, per-user install, an end-to-end Gitea Actions run with W&B (secrets + variable), measured VRAM needs, and an IP change checklist.
 8. Lab guides and templates for Gitea Actions, Dockerfiles and W&B logging: write them in an untracked folder in this repository to test QA and editing behaviour, extend the knowledge base to index template files (`Dockerfile`, YAML, Python) as well as `.md` / `.typ`, then move them to `/srv/lab-docs/` on the lab machine: owned by `user`, readable by every member (home directories are not), with `EZRA_KNOWLEDGE_PATHS=/srv/lab-docs` and a shared index such as `EZRA_KNOWLEDGE_INDEX=/srv/ezra/knowledge.json` that `user` rebuilds and members only read.

@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Resource-aware wrapper for the lab machine, installed in /usr/local/bin as
+# `uv`, `python` and `python3` (symlinks to this file):
+#
+#   sudo install -m 755 deploy/bin/lab-shim /usr/local/bin/lab-shim
+#   for n in uv python python3; do sudo ln -sf lab-shim /usr/local/bin/$n; done
+#
+# `uv run ...` and running a Python script are checked; everything else passes
+# straight through to the real program found later in PATH.
+#   GPU=20G uv run train.py   runs the command under a 20 GiB GPU lease (gpu-lease)
+#   otherwise                 warns, and asks in a terminal, when the machine is busy
+# LAB_SKIP_CHECK=1 skips the check. Thresholds come from /etc/lab/lab.env.
+
+set -u
+name=$(basename "$0")
+
+# The real program: the first one in PATH that is not this wrapper.
+real=""
+IFS=: read -ra dirs <<< "$PATH"
+for dir in "${dirs[@]}"; do
+    candidate="$dir/$name"
+    if [ -x "$candidate" ] && ! [ "$candidate" -ef "$0" ] && ! [ "$candidate" -ef "${BASH_SOURCE[0]}" ]; then
+        real=$candidate
+        break
+    fi
+done
+if [ -z "$real" ]; then
+    echo "lab-shim: cannot find the real $name in PATH" >&2
+    exit 127
+fi
+
+# Only experiments are checked: `uv run`, and python running a .py file or -m module.
+check=0
+case "$name" in
+    uv)
+        [ "${1:-}" = run ] && check=1
+        ;;
+    python | python3)
+        args=("$@")
+        for ((i = 0; i < ${#args[@]}; i++)); do
+            arg=${args[i]}
+            case "$arg" in
+                -c) break ;;
+                -m)
+                    case "${args[i + 1]:-}" in pip | venv | ensurepip | "") ;; *) check=1 ;; esac
+                    break
+                    ;;
+                -*) continue ;;
+                *.py) check=1; break ;;
+                *) break ;;
+            esac
+        done
+        ;;
+esac
+
+# Inside a lease (or when asked), run as is: nested `uv run` / `python` calls in an
+# experiment must not take a second lease or prompt again.
+if [ "$check" = 0 ] || [ -n "${LAB_GPU_LEASED:-}" ] || [ -n "${LAB_SKIP_CHECK:-}" ]; then
+    exec "$real" "$@"
+fi
+
+lab_env=${LAB_ENV_FILE:-/etc/lab/lab.env}
+if [ -r "$lab_env" ]; then
+    # shellcheck disable=SC1090
+    . "$lab_env"
+fi
+lease_dir=${EZRA_GPU_LEASE_DIR:-/run/gpu-leases}
+status_url=${STATUS_URL:-}
+if [ -z "$status_url" ] && [ -n "${LAB_HOST:-}" ] && [ -n "${STATUS_PORT:-}" ]; then
+    status_url="http://$LAB_HOST:$STATUS_PORT"
+fi
+
+if [ -n "${GPU:-}" ]; then
+    if command -v gpu-lease > /dev/null && [ -d "$lease_dir" ]; then
+        GPU_LEASE_SOURCE=shell LAB_GPU_LEASED=1 exec env -u GPU gpu-lease run --vram "$GPU" -- "$real" "$@"
+    fi
+    echo "lab: gpu-lease or $lease_dir is missing, running without a GPU lease." >&2
+    LAB_GPU_LEASED=1 exec env -u GPU "$real" "$@"
+fi
+
+min_vram=${SAFE_MIN_FREE_VRAM_MIB:-6144}
+max_cpu=${SAFE_MAX_CPU_PERCENT:-80}
+min_ram=${SAFE_MIN_FREE_RAM_MIB:-8192}
+reasons=()
+gib() { awk -v m="$1" 'BEGIN { printf "%.1f", m / 1024 }'; }
+
+free_vram=$(gpu-lease free 2> /dev/null || nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits 2> /dev/null | head -1)
+if [ -n "$free_vram" ] && [ "$free_vram" -lt "$min_vram" ]; then
+    reasons+=("GPU 可用記憶體 $(gib "$free_vram") GiB，低於 $(gib "$min_vram") GiB（已扣除其他實驗的 lease 保留量）")
+fi
+load=$(cut -d' ' -f1 /proc/loadavg)
+cpu=$(awk -v l="$load" -v n="$(nproc)" 'BEGIN { printf "%d", l * 100 / n }')
+if [ "$cpu" -gt "$max_cpu" ]; then
+    reasons+=("CPU 負載 ${cpu}%，高於 ${max_cpu}%")
+fi
+free_ram=$(awk '/^MemAvailable:/ { printf "%d", $2 / 1024 }' /proc/meminfo)
+if [ "$free_ram" -lt "$min_ram" ]; then
+    reasons+=("可用記憶體 $(gib "$free_ram") GiB，低於 $(gib "$min_ram") GiB")
+fi
+
+if [ "${#reasons[@]}" -gt 0 ]; then
+    {
+        echo "=========================================================="
+        echo "[實驗室主機資源提醒] 目前資源吃緊："
+        printf -- "- %s\n" "${reasons[@]}"
+        if command -v gpu-lease > /dev/null; then
+            echo "----------------------------------------------------------"
+            gpu-lease status 2> /dev/null
+        fi
+        echo "----------------------------------------------------------"
+        [ -n "$status_url" ] && echo "資源狀態頁面：$status_url"
+        echo "建議：大型訓練請走 Gitea Actions 排隊；需要 GPU 的短測試請指定用量，"
+        echo "      例如 GPU=8G uv run train.py，或聯絡目前佔用資源的成員。"
+        echo "=========================================================="
+    } >&2
+    if [ -t 0 ] && [ -t 2 ]; then
+        read -r -p "仍要直接執行嗎？(y/N) " answer < /dev/tty
+        case "$answer" in
+            y | Y) ;;
+            *) echo "已取消。" >&2; exit 1 ;;
+        esac
+    else
+        echo "（非互動模式，繼續執行。）" >&2
+    fi
+fi
+
+exec "$real" "$@"
