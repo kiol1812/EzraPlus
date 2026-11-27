@@ -1,0 +1,174 @@
+import argparse
+import os
+import sys
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+import openai
+from prompt_toolkit import PromptSession
+from prompt_toolkit.history import FileHistory
+from prompt_toolkit.key_binding import KeyBindings
+from rich.console import Console
+from rich.live import Live
+from rich.markdown import Markdown
+from rich.markup import escape
+from rich.status import Status
+
+from ezra.agent import Agent, build_system_prompt
+from ezra.agent.tools import READ_ONLY_TOOLS
+from ezra.llm import LLMClient
+
+RESULT_PREVIEW_LINES = 3
+ARGUMENT_PREVIEW_CHARS = 80
+
+
+def state_dir() -> Path:
+    base = Path(os.getenv("XDG_STATE_HOME", Path.home() / ".local" / "state"))
+    path = base / "ezra"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+class TerminalUI:
+    def __init__(self, console: Console):
+        self.console = console
+        self._status: Optional[Status] = None
+        self._live: Optional[Live] = None
+        self._text = ""
+
+    def begin_response(self) -> None:
+        self._text = ""
+        self._status = self.console.status("Thinking...", spinner="dots")
+        self._status.start()
+
+    def on_text(self, text: str) -> None:
+        if self._live is None:
+            self._stop_status()
+            self._live = Live(
+                console=self.console,
+                refresh_per_second=12,
+                vertical_overflow="visible",
+            )
+            self._live.start()
+        self._text += text
+        self._live.update(Markdown(self._text))
+
+    def end_response(self) -> None:
+        self._stop_status()
+        if self._live is not None:
+            self._live.stop()
+            self._live = None
+
+    def on_tool_call(self, name: str, arguments: Dict[str, Any]) -> None:
+        summary = ", ".join(
+            f"{key}={self._preview(value)}" for key, value in arguments.items()
+        )
+        self.console.print(f"[bold cyan]>[/] [bold]{name}[/]({escape(summary)})")
+
+    def on_tool_result(self, output: str, is_error: bool) -> None:
+        lines = output.splitlines() or [""]
+        shown = lines[:RESULT_PREVIEW_LINES]
+        if len(lines) > RESULT_PREVIEW_LINES:
+            shown.append(f"... ({len(lines) - RESULT_PREVIEW_LINES} more lines)")
+        style = "red" if is_error else "dim"
+        for line in shown:
+            self.console.print(f"  [{style}]{escape(line)}[/]", highlight=False)
+
+    def on_notice(self, message: str) -> None:
+        self.console.print(f"[yellow]{escape(message)}[/]")
+
+    def _stop_status(self) -> None:
+        if self._status is not None:
+            self._status.stop()
+            self._status = None
+
+    @staticmethod
+    def _preview(value: Any) -> str:
+        text = repr(value)
+        if len(text) > ARGUMENT_PREVIEW_CHARS:
+            text = text[: ARGUMENT_PREVIEW_CHARS - 3] + "..."
+        return text
+
+
+def run_turn(agent: Agent, ui: TerminalUI, console: Console, text: str) -> bool:
+    try:
+        agent.run(text, ui)
+        return True
+    except KeyboardInterrupt:
+        ui.end_response()
+        console.print("[yellow]Interrupted.[/]")
+    except openai.APIConnectionError:
+        ui.end_response()
+        console.print(
+            f"[red]Cannot reach the model backend at {agent.llm.config.base_url}. "
+            "Is Ollama running?[/]"
+        )
+    except openai.APIStatusError as e:
+        ui.end_response()
+        console.print(
+            f"[red]Model backend error ({e.status_code}): {escape(e.message)}[/]"
+        )
+    return False
+
+
+def repl(agent: Agent, ui: TerminalUI, console: Console) -> None:
+    bindings = KeyBindings()
+
+    @bindings.add("escape", "enter")
+    def _(event):
+        event.current_buffer.insert_text("\n")
+
+    session = PromptSession(
+        history=FileHistory(str(state_dir() / "history")), key_bindings=bindings
+    )
+
+    console.print(f"[bold]Ezra[/] [dim]· {agent.llm.config.model} · {Path.cwd()}[/]")
+    console.print(
+        "[dim]/clear resets the conversation, /exit quits, Esc+Enter inserts a newline.[/]\n"
+    )
+
+    while True:
+        try:
+            text = session.prompt("> ").strip()
+        except KeyboardInterrupt:
+            continue
+        except EOFError:
+            break
+
+        if not text:
+            continue
+        if text in ("/exit", "/quit"):
+            break
+        if text == "/clear":
+            agent.reset()
+            console.print("[dim]Conversation cleared.[/]")
+            continue
+
+        run_turn(agent, ui, console, text)
+        console.print()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="ezra", description="Lab 708 QA / coding agent"
+    )
+    parser.add_argument(
+        "-p",
+        "--print",
+        dest="prompt",
+        metavar="PROMPT",
+        help="Run a single prompt non-interactively and exit.",
+    )
+    args = parser.parse_args()
+
+    console = Console()
+    agent = Agent(LLMClient(), READ_ONLY_TOOLS, build_system_prompt())
+    ui = TerminalUI(console)
+
+    if args.prompt is not None:
+        sys.exit(0 if run_turn(agent, ui, console, args.prompt) else 1)
+    repl(agent, ui, console)
+
+
+if __name__ == "__main__":
+    main()

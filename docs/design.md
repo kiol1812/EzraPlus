@@ -67,14 +67,14 @@ Ollama has built-in idle unloading (`keep_alive`) and parallel slots (`OLLAMA_NU
 
 ### Model: `unsloth/gemma-4-12b-it-GGUF`
 
-Pulled from Hugging Face through Ollama, for example `ollama pull hf.co/unsloth/gemma-4-12b-it-GGUF:Q8_0`.
+Pulled from Hugging Face through Ollama. Each machine builds a model named `ezra` from its Modelfile in `deploy/ollama/`, which fixes the quant and the context length; the client's default `EZRA_MODEL` is `ezra` everywhere.
 
-| Machine                    | Default quant | Size    | Notes                                                      |
-| -------------------------- | ------------- | ------- | ---------------------------------------------------------- |
-| Lab, RTX 5090 (32 GB)      | `Q8_0`        | 12.7 GB | Leaves room for KV cache of several parallel slots         |
-| Laptop, GTX 1650 Ti (4 GB) | `Q4_K_M`      | 7.1 GB  | Partially offloaded to CPU; slow, but same model behaviour |
+| Machine                    | Modelfile       | Quant    | Size    | Context | Notes                                                      |
+| -------------------------- | --------------- | -------- | ------- | ------- | ---------------------------------------------------------- |
+| Lab, RTX 5090 (32 GB)      | `Modelfile.lab` | `Q8_0`   | 12.7 GB | 32k     | Leaves room for KV cache of several parallel slots         |
+| Laptop, GTX 1650 Ti (4 GB) | `Modelfile.dev` | `Q4_K_M` | 7.1 GB  | 16k     | Partially offloaded to CPU; slow, but same model behaviour |
 
-The quant is a configuration value (model name in an environment variable), not hard-coded. Tool-calling reliability of the 12B model is the main risk; the agent loop needs a small tool-calling evaluation early on, and the model may be revisited based on it.
+The context length must be set in the Modelfile: Ollama sizes its default context by VRAM (4k on the laptop) and silently truncates the oldest messages beyond it, and its `/v1` endpoint ignores `options.num_ctx`. Tool-calling reliability of the 12B model is the main risk; the agent loop needs a small tool-calling evaluation early on, and the model may be revisited based on it.
 
 ### Agent framework: custom tool loop
 
@@ -98,8 +98,8 @@ Users can allow specific commands or tools per project in `.ezra/settings.json` 
 
 ## Roadmap
 
-1. Clean up the repository and docs.
-2. Model backend: OpenAI-compatible client against Ollama + `gemma-4-12b-it`; verify on the laptop.
+1. Clean up the repository and docs. (done)
+2. Model backend: OpenAI-compatible client against Ollama + `gemma-4-12b-it`; verify on the laptop. (done)
 3. Terminal agent client: tool loop, file and shell tools, permission prompts, settings files; early tool-calling evaluation.
 4. Lab knowledge index from the Lab Server docs, exposed as a retrieval tool.
 5. GPU lease: agree on the format with the Lab Server project, implement the client-side check.

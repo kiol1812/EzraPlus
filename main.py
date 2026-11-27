@@ -9,7 +9,7 @@ import uvicorn
 from fastapi import FastAPI, File, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 
-from src.agent import (
+from ezra.rag import (
     ChatAgent,
     Parser,
     Plain_text_chunker,

@@ -4,8 +4,8 @@ import os
 import sys
 from typing import Dict, List
 
-from src.llm import LLMClient
-from src.llm.client import Message
+from ezra.llm import LLMClient
+from ezra.llm.client import Message
 
 
 class ChatAgent:

@@ -29,7 +29,7 @@ from .basic_agent import ChatAgent
 
 
 curent_dir = Path(__file__).parent
-root_dir = curent_dir.parent.parent
+root_dir = curent_dir.parent.parent.parent
 tmp_dir = root_dir / "tmp"
 img_output_dir = tmp_dir / "imgs"
 

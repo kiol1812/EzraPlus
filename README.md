@@ -18,10 +18,10 @@ EzraPlus is a **QA / coding agent for the Lab 708 server**. It answers questions
 
 - **Python 3.11+**
 - **uv**
-- **Ollama**, with the model pulled from Hugging Face:
+- **Ollama**, with the `ezra` model built from the Modelfile for your machine (it sets the quant and context length):
   ```shell
-  ollama pull hf.co/unsloth/gemma-4-12b-it-GGUF:Q4_K_M   # laptop
-  ollama pull hf.co/unsloth/gemma-4-12b-it-GGUF:Q8_0     # lab server
+  ollama pull hf.co/unsloth/gemma-4-12b-it-GGUF:Q4_K_M && ollama create ezra -f deploy/ollama/Modelfile.dev   # laptop
+  ollama pull hf.co/unsloth/gemma-4-12b-it-GGUF:Q8_0 && ollama create ezra -f deploy/ollama/Modelfile.lab     # lab server
   ```
 
 ## Setup
@@ -37,9 +37,9 @@ uv sync
 The model backend is any OpenAI-compatible endpoint, configured with environment variables (fish):
 
 ```shell
-set -Ux EZRA_BASE_URL "http://127.0.0.1:11434/v1"                 # default: local Ollama
-set -Ux EZRA_MODEL "hf.co/unsloth/gemma-4-12b-it-GGUF:Q8_0"       # default: the Q4_K_M quant
-set -Ux HF_TOKEN "your_hugging_face_access_token"                 # embedding model download
+set -Ux EZRA_BASE_URL "http://127.0.0.1:11434/v1"   # default: local Ollama
+set -Ux EZRA_MODEL "ezra"                           # default: ezra
+set -Ux HF_TOKEN "your_hugging_face_access_token"   # embedding model download
 ```
 
 `-Ux` sets a universal, exported variable that persists across shell restarts; use `-gx` for the current session only. `EZRA_API_KEY` and `EZRA_TEMPERATURE` are also read, defaulting to `ollama` and `0`.
@@ -47,10 +47,19 @@ set -Ux HF_TOKEN "your_hugging_face_access_token"                 # embedding mo
 Check that the backend works (plain reply, streaming, tool call):
 
 ```shell
-uv run python -m src.llm
+uv run python -m ezra.llm
 ```
 
 ## Usage
+
+Start the terminal agent in the directory you want to work in:
+
+```shell
+uv run ezra                 # interactive; /clear resets, /exit quits, Esc+Enter inserts a newline
+uv run ezra -p "question"   # one prompt, then exit
+```
+
+The agent can currently read, list and search files (`read_file`, `list_files`, `grep`). Input history is kept in `~/.local/state/ezra/`.
 
 Start the web UI (chat at `/`, knowledge base editor at `/editor`):
 
@@ -63,9 +72,13 @@ uv run python main.py
 ```
 main.py             FastAPI app: upload, chat streaming, knowledge base clear
 pages/              Web UI (chat, editor)
-src/llm/            OpenAI-compatible client, env config, smoke test
-src/agent/
-  basic_agent.py    Multi-turn chat agent used by the web UI
+deploy/ollama/       Modelfiles that build the `ezra` model per machine
+src/ezra/
+  cli.py            Terminal UI (rich + prompt_toolkit), `ezra` entry point
+  agent/            Tool loop, system prompt, tools
+  llm/              OpenAI-compatible client, env config, smoke test
+src/ezra/rag/       RAG pipeline used by the web UI
+  basic_agent.py    Multi-turn chat agent
   parser.py         PDF parsing (pymupdf4llm)
   chunkers.py       Plain text / article-based chunkers
   storage.py        ChromaDB dense + BM25 sparse retrieval

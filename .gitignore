@@ -16,8 +16,8 @@ __pycache__/
 
 .DS_Store
 
-src/agent/chromaDB/
-src/agent/embedding_models/
-src/agent/sparse/
+src/ezra/rag/chromaDB/
+src/ezra/rag/embedding_models/
+src/ezra/rag/sparse/
 
 tmp/

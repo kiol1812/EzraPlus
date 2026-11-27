@@ -1,0 +1,3 @@
+# Laptop (GTX 1650 Ti, 4 GB): ollama create ezra -f deploy/ollama/Modelfile.dev
+FROM hf.co/unsloth/gemma-4-12b-it-GGUF:Q4_K_M
+PARAMETER num_ctx 16384

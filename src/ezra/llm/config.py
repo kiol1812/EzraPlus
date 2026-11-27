@@ -2,7 +2,8 @@ import os
 from dataclasses import dataclass
 
 DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1"
-DEFAULT_MODEL = "hf.co/unsloth/gemma-4-12b-it-GGUF:Q4_K_M"
+# Built per machine from deploy/ollama/Modelfile.{dev,lab}.
+DEFAULT_MODEL = "ezra"
 # Ollama ignores the key, but the OpenAI client requires a non-empty one.
 DEFAULT_API_KEY = "ollama"
 

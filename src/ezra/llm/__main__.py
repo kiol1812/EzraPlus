@@ -1,4 +1,4 @@
-# Smoke test for the configured backend: uv run python -m src.llm
+# Smoke test for the configured backend: uv run python -m ezra.llm
 
 import asyncio
 import json
