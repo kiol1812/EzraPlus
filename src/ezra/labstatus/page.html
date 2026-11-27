@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>實驗室資源狀態</title>
+<style>
+  /* Palette and type follow the lab slide theme (theme-academic / slide-kit). */
+  :root {
+    --navy: #0E3445; --primary: #334E86; --accent: #F9604D; --surface: #467886;
+    --muted: #7F7F7F; --section-muted: #B7C3C6;
+    --bg: #ffffff; --text: #1a1a1a; --line: #c9d0dc;
+    --card-fill: #f4f6fa; --card-line: #8596b6;
+    --tag-fill: #d6dce7; --callout: #eceef3;
+    --reserved: #fbb0a6; --track: #e9ecf2; --th-bg: #334E86;
+    --serif: "Times New Roman", Tinos, "Liberation Serif", "Noto Serif CJK TC", "Noto Serif TC", PMingLiU, serif;
+    --sans: "Noto Sans CJK TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+    --mono: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --navy: #d7e3ea; --primary: #7f9fd8; --accent: #ff8a7a; --surface: #7fb0bd;
+      --muted: #9aa4ae; --section-muted: #55646b;
+      --bg: #0b1a22; --text: #e4e9ee; --line: #2c4250;
+      --card-fill: #10242f; --card-line: #3d5a7a;
+      --tag-fill: #1d3550; --callout: #132a36;
+      --reserved: #8a3f37; --track: #1b3140; --th-bg: #2b4778;
+    }
+  }
+  :root[data-theme="dark"] {
+    --navy: #d7e3ea; --primary: #7f9fd8; --accent: #ff8a7a; --surface: #7fb0bd;
+    --muted: #9aa4ae; --section-muted: #55646b;
+    --bg: #0b1a22; --text: #e4e9ee; --line: #2c4250;
+    --card-fill: #10242f; --card-line: #3d5a7a;
+    --tag-fill: #1d3550; --callout: #132a36;
+    --reserved: #8a3f37; --track: #1b3140; --th-bg: #2b4778;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 var(--serif); }
+  .layout { max-width: 1400px; margin: 0 auto; padding: 0 16px; display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 36px; }
+  main { min-width: 0; padding: 22px 0 24px; }
+
+  /* Side contents, styled after the slide footer navigation */
+  .side { position: sticky; top: 0; align-self: start; height: 100vh; padding: 28px 0; display: flex; flex-direction: column; }
+  .side .kicker { margin-bottom: 12px; }
+  .side nav { border-left: 2.25px solid var(--navy); display: flex; flex-direction: column; }
+  .side a { font: 14px/1.4 var(--sans); color: var(--section-muted); text-decoration: none; padding: 6px 0 6px 12px;
+    margin-left: -2.25px; border-left: 4px solid transparent; }
+  .side a .num { display: inline-block; width: 24px; font-variant-numeric: tabular-nums; }
+  .side a:hover { color: var(--primary); }
+  .side a.on { color: var(--navy); font-weight: 700; border-left-color: var(--navy); }
+  @media (max-width: 900px) { .layout { display: block; } .side { display: none; } }
+
+  .theme { font: 12px var(--sans); background: none; border: 0.8px solid var(--card-line); color: var(--muted);
+    border-radius: 3px; padding: 1px 9px; margin-left: 12px; cursor: pointer; }
+  .theme:hover { color: var(--primary); border-color: var(--primary); }
+  a { color: var(--surface); }
+
+  .kicker { font: 600 12px/1 var(--sans); letter-spacing: 0.28em; color: var(--muted); text-transform: uppercase; }
+  .title { display: flex; align-items: center; gap: 12px; margin: 6px 0 0; }
+  .title::before { content: ""; width: 7px; align-self: stretch; background: var(--navy); }
+  h1, h2 { font-family: var(--serif); font-weight: 700; color: var(--navy); margin: 0; line-height: 1.15; }
+  h1 { font-size: 34px; }
+  h2 { font-size: 23px; }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 10px 24px;
+    padding-bottom: 14px; border-bottom: 2.25px solid var(--navy); }
+  .meta { font: 13px/1.6 var(--sans); color: var(--muted); text-align: right; }
+  .meta a { font-weight: 600; text-decoration: none; margin-left: 12px; }
+  #error { color: var(--accent); }
+
+  section { margin-top: 30px; scroll-margin-top: 12px; }
+  section > .title { margin-bottom: 12px; }
+
+  .stats { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); margin-top: 20px; }
+  .card { background: var(--card-fill); border: 0.8px solid var(--card-line); border-radius: 6px; padding: 12px 14px; }
+  .tag { display: inline-block; font: 700 14px/1.3 var(--serif); padding: 1px 7px; border-radius: 3px;
+    background: var(--tag-fill); border: 0.8px solid var(--card-line); color: var(--primary); white-space: nowrap; }
+  .value { font: 700 30px/1.2 var(--serif); color: var(--navy); margin-top: 8px; font-variant-numeric: tabular-nums; }
+  .value small { font-size: 18px; color: var(--muted); font-weight: 400; }
+  .note { font: 13px/1.5 var(--sans); color: var(--muted); margin-top: 4px; }
+  .meter { position: relative; height: 9px; background: var(--track); border-radius: 2px; overflow: hidden; margin-top: 10px; }
+  .meter span { position: absolute; top: 0; bottom: 0; left: 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; font: 12px/1.6 var(--sans); color: var(--muted); margin-top: 6px; }
+  .swatch { display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px; }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14.5px; font-variant-numeric: tabular-nums; }
+  th { background: var(--th-bg); color: #fff; font-weight: 700; text-align: left; padding: 5px 9px;
+    border: 1px solid var(--th-bg); white-space: nowrap; }
+  td { padding: 5px 9px; border: 1px solid var(--line); vertical-align: top; }
+  td.num, th.num { text-align: right; white-space: nowrap; }
+  td.nowrap { white-space: nowrap; }
+  td.cmd { font: 12.5px/1.45 var(--mono); word-break: break-all; min-width: 240px; }
+  .empty { font: 14px var(--sans); color: var(--muted); padding: 10px 2px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .kind { display: inline-block; font: 700 12.5px/1.35 var(--sans); padding: 0 7px; border-radius: 3px; border: 0.8px solid; white-space: nowrap; }
+  .kind.registered { color: var(--primary); border-color: var(--primary); background: var(--tag-fill); }
+  .kind.unknown { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .kind.ollama { color: var(--surface); border-color: var(--surface); background: color-mix(in srgb, var(--surface) 12%, transparent); }
+  .warn { color: var(--accent); }
+
+  .chart-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .chart-head .title { margin: 6px 0 0; }
+  .range { font-family: var(--sans); }
+  .range button { font: 13px var(--sans); background: none; border: 0.8px solid var(--card-line); color: var(--muted);
+    border-radius: 3px; padding: 2px 10px; cursor: pointer; margin-left: 4px; }
+  .range button.on { background: var(--th-bg); border-color: var(--th-bg); color: #fff; }
+  .charts { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+  svg { width: 100%; height: 160px; display: block; }
+  svg text { fill: var(--muted); font: 11px var(--sans); }
+
+  .split { display: grid; gap: 14px 28px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+  .events { list-style: none; margin: 0; padding: 0; max-height: 380px; overflow-y: auto; border-top: 1px solid var(--line); }
+  .events li { padding: 6px 2px; border-bottom: 1px solid var(--line); font-size: 14.5px; }
+  .events time { font: 12.5px var(--sans); color: var(--muted); margin-right: 10px; white-space: nowrap; }
+
+  .callout { background: var(--callout); border-left: 5px solid var(--navy); border-radius: 0 6px 6px 0; padding: 12px 16px; }
+  .callout h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font: 700 20px var(--serif); color: var(--primary); }
+  .callout h3::before { content: "i"; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+    background: var(--primary); color: var(--bg); font: 700 12px var(--serif); }
+  .callout p { margin: 4px 0; }
+  code { font: 13px var(--mono); background: var(--tag-fill); padding: 1px 5px; border-radius: 3px; }
+
+  footer { display: flex; align-items: center; gap: 10px; margin-top: 28px; font: 14px var(--sans); color: var(--navy); }
+  footer .rule { height: 2.25px; background: var(--navy); }
+  footer .short { width: 18px; flex: none; }
+  footer .long { flex: 1; }
+  @media (max-width: 640px) { h1 { font-size: 28px; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<aside class="side">
+  <div class="kicker">Contents</div>
+  <nav id="nav"></nav>
+</aside>
+<main>
+  <header>
+    <div>
+      <div class="kicker">Lab 708 · Resource Status</div>
+      <div class="title"><h1>實驗室資源狀態</h1></div>
+    </div>
+    <div class="meta"><span id="updated">載入中…</span><span id="links"></span><button class="theme" id="theme" type="button"></button><div id="error"></div></div>
+  </header>
+
+  <div class="stats" id="overview">
+    <div class="card"><span class="tag">GPU 記憶體</span>
+      <div class="value" id="gpu-mem">–</div>
+      <div class="meter" id="gpu-bar"></div>
+      <div class="legend"><span><i class="swatch" style="background:var(--primary)"></i>實際使用</span><span><i class="swatch" style="background:var(--reserved)"></i>lease 保留</span></div>
+      <div class="note" id="gpu-free"></div></div>
+    <div class="card"><span class="tag">GPU 使用率</span>
+      <div class="value" id="gpu-util">–</div><div class="note" id="gpu-meta"></div></div>
+    <div class="card"><span class="tag">CPU</span>
+      <div class="value" id="cpu">–</div><div class="note" id="cpu-meta"></div></div>
+    <div class="card"><span class="tag">記憶體</span>
+      <div class="value" id="ram">–</div><div class="meter" id="ram-bar"></div><div class="note" id="swap"></div></div>
+  </div>
+
+  <section id="leases-section">
+    <div class="kicker">01 · GPU Lease</div>
+    <div class="title"><h2>GPU 保留</h2></div>
+    <div class="table-wrap" id="leases"></div>
+  </section>
+
+  <section id="gpu-section">
+    <div class="kicker">02 · GPU Processes</div>
+    <div class="title"><h2>使用 GPU 的程序</h2></div>
+    <div class="table-wrap" id="gpu-procs"></div>
+  </section>
+
+  <section id="heavy-section">
+    <div class="kicker">03 · Heavy Processes</div>
+    <div class="title"><h2>高負載程序</h2></div>
+    <p class="note">CPU 接近 1 核以上，或記憶體 4 GiB 以上；沒有 lease 的程序標為「未登記」，保留量記為未知。</p>
+    <div class="table-wrap" id="heavy"></div>
+  </section>
+
+  <section id="history-section">
+    <div class="kicker">04 · History</div>
+    <div class="chart-head">
+      <div class="title"><h2>歷史紀錄</h2></div>
+      <div class="range" id="range"><button data-h="6">6 小時</button><button data-h="24" class="on">24 小時</button><button data-h="168">7 天</button></div>
+    </div>
+    <div class="charts">
+      <div><div class="legend"><span><i class="swatch" style="background:var(--primary)"></i>GPU 記憶體</span><span><i class="swatch" style="background:var(--accent)"></i>lease 保留</span></div><svg id="chart-gpu"></svg></div>
+      <div><div class="legend"><span><i class="swatch" style="background:var(--primary)"></i>GPU 使用率</span><span><i class="swatch" style="background:var(--surface)"></i>CPU</span></div><svg id="chart-util"></svg></div>
+      <div><div class="legend"><span><i class="swatch" style="background:var(--surface)"></i>記憶體</span></div><svg id="chart-ram"></svg></div>
+    </div>
+  </section>
+
+  <div class="split">
+    <section id="usage-section">
+      <div class="kicker">05 · Usage</div>
+      <div class="title"><h2>近 7 天使用量</h2></div>
+      <div class="table-wrap" id="usage"></div>
+    </section>
+    <section id="events-section">
+      <div class="kicker">06 · Events</div>
+      <div class="title"><h2>事件紀錄</h2></div>
+      <ul class="events" id="events"></ul>
+    </section>
+  </div>
+
+  <section id="help-section">
+    <div class="callout">
+      <h3>如何使用 GPU</h3>
+      <p>正式實驗請走 Gitea Actions 排隊，在 workflow 的訓練步驟加上 <code>gpu-lease run --vram 20G -- uv run train.py</code>。</p>
+      <p>在主機上直接執行短測試時，指定需要的顯示記憶體：<code>GPU=8G uv run train.py</code>。沒有指定的程序會標成「未登記」。</p>
+      <p>終端機查看目前狀態：<code>gpu-lease status</code>。</p>
+    </div>
+  </section>
+  <footer><span class="rule short"></span><span>Lab 708 · EzraPlus</span><span class="rule long"></span></footer>
+</main>
+</div>
+
+<script>
+const KIND = { registered: "已登記", unknown: "未登記", ollama: "Ollama" };
+const SECTIONS = [["overview", "", "總覽"], ["leases-section", "01", "保留"], ["gpu-section", "02", "GPU"],
+  ["heavy-section", "03", "負載"], ["history-section", "04", "歷史"], ["usage-section", "05", "使用量"],
+  ["events-section", "06", "事件"], ["help-section", "", "使用說明"]];
+let hours = 24, pageVersion = null;
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "class") node.className = value; else node.setAttribute(key, value);
+  }
+  for (const child of children) node.append(child instanceof Node ? child : String(child ?? ""));
+  return node;
+}
+const gib = (mib) => mib == null ? "未知" : (mib / 1024).toFixed(1) + " GiB";
+const pct = (v) => v == null ? "–" : Math.round(v) + "%";
+const clock = (ts) => new Date(ts * 1000).toLocaleString("zh-TW", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+function elapsed(ts) {
+  const m = Math.floor((Date.now() / 1000 - ts) / 60);
+  if (m < 1) return "不到 1 分鐘";
+  return m >= 60 ? `${Math.floor(m / 60)} 小時 ${m % 60} 分鐘` : `${m} 分鐘`;
+}
+// Long commands are cut in the table; the full text is in the tooltip.
+const command = (text) => el("span", { title: text }, text.length > 120 ? text.slice(0, 117) + "..." : text);
+const setText = (id, text) => { document.getElementById(id).textContent = text; };
+const kind = (k) => el("span", { class: "kind " + k }, KIND[k] || k);
+
+function value(id, main, rest) {
+  document.getElementById(id).replaceChildren(main, ...(rest ? [" ", el("small", {}, rest)] : []));
+}
+function meter(id, parts, total) {
+  document.getElementById(id).replaceChildren(...parts.map(([v, color]) =>
+    el("span", { style: `width:${Math.min(100, Math.max(0, v) / total * 100)}%;background:${color}` })));
+}
+function table(id, headers, rows, emptyText) {
+  const node = document.getElementById(id);
+  if (!rows.length) { node.replaceChildren(el("div", { class: "empty" }, emptyText)); return; }
+  const head = el("tr", {}, ...headers.map(([label, cls]) => el("th", cls ? { class: cls } : {}, label)));
+  const body = rows.map((cells) => el("tr", {}, ...cells.map(([v, cls]) => el("td", cls ? { class: cls } : {}, v))));
+  node.replaceChildren(el("table", {}, el("thead", {}, head), el("tbody", {}, ...body)));
+}
+
+function renderStatus(s) {
+  if (pageVersion && s.page_version && s.page_version !== pageVersion) location.reload();
+  pageVersion = s.page_version;
+  setText("updated", "更新於 " + new Date(s.time * 1000).toLocaleTimeString("zh-TW", { hour12: false }));
+  const names = { gitea: "Gitea", wandb: "W&B" };
+  document.getElementById("links").replaceChildren(...Object.entries(s.links || {}).map(([k, url]) =>
+    el("a", { href: url, target: "_blank", rel: "noopener" }, names[k] || k)));
+
+  const g = s.gpu;
+  if (g) {
+    value("gpu-mem", gib(g.used_mib), "/ " + gib(g.total_mib));
+    meter("gpu-bar", [[s.reserved_mib, "var(--reserved)"], [g.used_mib, "var(--primary)"]], g.total_mib);
+    setText("gpu-free", `可給新實驗保留 ${gib(Math.max(g.total_mib - s.reserved_mib, 0))}，實際空閒 ${gib(g.total_mib - g.used_mib)}`);
+    value("gpu-util", pct(g.util_percent));
+    setText("gpu-meta", `${g.name} · ${g.temperature_c}°C · ${Math.round(g.power_w)} / ${Math.round(g.power_limit_w)} W`);
+  } else {
+    value("gpu-mem", "無法讀取"); value("gpu-util", "–");
+  }
+  const h = s.host;
+  value("cpu", pct(h.cpu_percent));
+  setText("cpu-meta", `${h.cpus} 核 · 1 分鐘負載 ${h.load1.toFixed(2)}`);
+  value("ram", gib(h.ram_used_mib), "/ " + gib(h.ram_total_mib));
+  meter("ram-bar", [[h.ram_used_mib, "var(--surface)"]], h.ram_total_mib);
+  setText("swap", h.swap_total_mib ? `Swap ${gib(h.swap_used_mib)} / ${gib(h.swap_total_mib)}` : "");
+
+  table("leases", [["持有者"], ["來源"], ["工作 / 指令"], ["保留", "num"], ["實際使用", "num"], ["開始"], ["已執行", "num"]],
+    s.leases.map((l) => [[l.owner], [l.source === "actions" ? "Gitea Actions" : "主機"], [command(l.job || l.command), "cmd"],
+      [gib(l.vram_mib), "num"], [gib(l.gpu_mib), "num"], [clock(l.started_at), "nowrap"], [elapsed(l.started_at), "num"]]),
+    "目前沒有 lease，GPU 沒有被保留。");
+
+  const headers = [["PID", "num"], ["使用者"], ["類別"], ["指令"], ["GPU", "num"], ["保留", "num"], ["CPU", "num"], ["RAM", "num"]];
+  const row = (p) => [[p.pid, "num"], [p.lease_owner || p.user], [kind(p.kind)], [command(p.command), "cmd"], [gib(p.gpu_mib), "num"],
+    [p.kind === "ollama" ? "–" : p.reserved_mib == null ? el("span", { class: "warn" }, "未知") : gib(p.reserved_mib), "num"],
+    [pct(p.cpu_percent), "num"], [gib(p.rss_mib), "num"]];
+  table("gpu-procs", headers, s.gpu_processes.map(row), "沒有程序在使用 GPU。");
+  table("heavy", headers, s.heavy_processes.map(row), "沒有高負載程序。");
+}
+
+function chart(id, ts, series, maxY, unit) {
+  const svg = document.getElementById(id), W = 400, H = 160, L = 34, B = 18;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const ns = "http://www.w3.org/2000/svg", parts = [];
+  const make = (tag, attrs, text) => { const n = document.createElementNS(ns, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (text) n.textContent = text; return n; };
+  if (ts.length < 2) { svg.replaceChildren(make("text", { x: W / 2, y: H / 2, "text-anchor": "middle" }, "資料累積中")); return; }
+  const t0 = ts[0], t1 = ts[ts.length - 1];
+  const x = (t) => L + (t - t0) / (t1 - t0) * (W - L - 6), y = (v) => 6 + (1 - v / maxY) * (H - B - 6);
+  for (const f of [0, 0.5, 1]) {
+    parts.push(make("line", { x1: L, x2: W - 6, y1: y(maxY * f), y2: y(maxY * f), stroke: "var(--line)", "stroke-dasharray": f ? "3 3" : "" }));
+    parts.push(make("text", { x: L - 5, y: y(maxY * f) + 4, "text-anchor": "end" }, unit(maxY * f)));
+  }
+  parts.push(make("text", { x: L, y: H - 3 }, clock(t0)), make("text", { x: W - 6, y: H - 3, "text-anchor": "end" }, clock(t1)));
+  for (const { values, color } of series) {
+    const points = values.map((v, i) => v == null ? null : `${x(ts[i]).toFixed(1)},${y(v).toFixed(1)}`).filter(Boolean).join(" ");
+    parts.push(make("polyline", { points, fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round" }));
+  }
+  svg.replaceChildren(...parts);
+}
+
+function renderHistory(rows) {
+  const ts = rows.map((r) => r.ts);
+  const gpuTotal = Math.max(...rows.map((r) => r.gpu_total || 0), 1);
+  const ramTotal = Math.max(...rows.map((r) => r.ram_total || 0), 1);
+  chart("chart-gpu", ts, [{ values: rows.map((r) => r.reserved), color: "var(--accent)" }, { values: rows.map((r) => r.gpu_used), color: "var(--primary)" }], gpuTotal, (v) => (v / 1024).toFixed(0) + "G");
+  chart("chart-util", ts, [{ values: rows.map((r) => r.gpu_util), color: "var(--primary)" }, { values: rows.map((r) => r.cpu_percent), color: "var(--surface)" }], 100, (v) => Math.round(v) + "%");
+  chart("chart-ram", ts, [{ values: rows.map((r) => r.ram_used), color: "var(--surface)" }], ramTotal, (v) => (v / 1024).toFixed(0) + "G");
+}
+
+function renderUsage(rows) {
+  table("usage", [["使用者"], ["類別"], ["GPU 時數", "num"], ["記憶體·時", "num"], ["CPU 核·時", "num"], ["峰值", "num"]],
+    rows.map((r) => [[r.who], [kind(r.kind)], [r.gpu_hours.toFixed(1), "num"], [r.gib_hours.toFixed(1) + " GiB·h", "num"],
+      [r.cpu_core_hours.toFixed(1), "num"], [gib(r.peak_gpu_mib), "num"]]), "近 7 天沒有紀錄。");
+}
+
+function renderEvents(rows) {
+  document.getElementById("events").replaceChildren(...(rows.length
+    ? rows.map((e) => el("li", {}, el("time", {}, clock(e.ts)), e.message))
+    : [el("li", { class: "empty" }, "目前沒有事件。")]));
+}
+
+function renderNav() {
+  const nav = document.getElementById("nav");
+  nav.replaceChildren(...SECTIONS.map(([id, num, label]) =>
+    el("a", { href: "#" + id, "data-id": id }, el("span", { class: "num" }, num), label)));
+  // The current section is the last one whose top has passed 30% of the viewport;
+  // at the very bottom of the page it is the last section.
+  let pending = false;
+  const update = () => {
+    pending = false;
+    const atBottom = innerHeight + scrollY >= document.documentElement.scrollHeight - 4;
+    let current = SECTIONS[0][0];
+    for (const [id] of SECTIONS) {
+      if (document.getElementById(id).getBoundingClientRect().top <= innerHeight * 0.3) current = id;
+    }
+    if (atBottom) current = SECTIONS[SECTIONS.length - 1][0];
+    for (const a of nav.querySelectorAll("a")) a.classList.toggle("on", a.dataset.id === current);
+  };
+  const schedule = () => { if (!pending) { pending = true; requestAnimationFrame(update); } };
+  addEventListener("scroll", schedule, { passive: true });
+  addEventListener("resize", schedule);
+  update();
+}
+
+// Theme: follows the system until the button sets light or dark; the choice is
+// remembered per browser when storage is available.
+const media = matchMedia("(prefers-color-scheme: dark)");
+function storedTheme() { try { return localStorage.getItem("lab-status-theme"); } catch { return null; } }
+function applyTheme(theme) {
+  if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme;
+  const dark = theme ? theme === "dark" : media.matches;
+  document.getElementById("theme").textContent = dark ? "淺色" : "深色";
+  document.getElementById("theme").title = dark ? "切換為淺色主題" : "切換為深色主題";
+}
+document.getElementById("theme").addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : media.matches;
+  const next = dark ? "light" : "dark";
+  try { localStorage.setItem("lab-status-theme", next); } catch {}
+  applyTheme(next);
+});
+media.addEventListener("change", () => applyTheme(document.documentElement.dataset.theme));
+applyTheme(storedTheme());
+
+async function get(path) {
+  const response = await fetch(path, { cache: "no-store" });
+  if (!response.ok) throw new Error(`${path}: ${response.status}`);
+  return response.json();
+}
+async function refreshStatus() {
+  try { renderStatus(await get("/api/status")); setText("error", ""); }
+  catch (e) { setText("error", "無法取得即時狀態（" + e.message + "）"); }
+}
+async function refreshSlow() {
+  try {
+    const [history, usage, events] = await Promise.all([get(`/api/history?hours=${hours}`), get("/api/usage?days=7"), get("/api/events?limit=100")]);
+    renderHistory(history); renderUsage(usage); renderEvents(events);
+  } catch (e) { setText("error", "無法取得歷史紀錄（" + e.message + "）"); }
+}
+document.getElementById("range").addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  hours = Number(button.dataset.h);
+  for (const b of document.querySelectorAll("#range button")) b.classList.toggle("on", b === button);
+  refreshSlow();
+});
+renderNav(); refreshStatus(); refreshSlow();
+setInterval(refreshStatus, 5000); setInterval(refreshSlow, 30000);
+</script>
+</body>
+</html>

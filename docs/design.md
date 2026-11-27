@@ -116,7 +116,7 @@ Gitea and W&B are not connected through MCP. A 12B model picks the wrong tool mo
 Real experiments go through Gitea Actions, whose runner (`capacity: 1`) is the queue; quick tests may still run directly on the host. Both take GPU leases, so members, jobs and the agent see the same picture:
 
 - **Leases** are held with `flock` rather than tracked by PID, so they work from Gitea job containers (bind-mounted `/run/gpu-leases`), end automatically when the holder dies, and are immune to PID reuse. The writer is a stdlib-only single file (`gpu-lease`) that can be mounted into job containers.
-- **`lab-status`**, a host service run as `user`, serves a resource page and JSON API, samples GPU / CPU / RAM and per-process usage into SQLite, logs events, unloads Ollama models when a new lease needs the space, and removes stale leases. GPU processes without a lease are recorded as unregistered, with their reservation unknown.
+- **`lab-status`**, a host service run as a dedicated system account `labstatus` (not `user`: the service is network-facing and `user` has sudo), serves a resource page and JSON API, samples GPU / CPU / RAM and per-process usage into SQLite, logs events, unloads Ollama models when a new lease needs the space, and removes stale leases. GPU processes without a lease are recorded as unregistered, with their reservation unknown.
 - **`uv` / `python` wrappers** on the host check resources for every session (not only SSH): `GPU=20G uv run train.py` takes a lease, otherwise low resources trigger a warning and a y/N prompt (no prompt without a terminal).
 - **`/etc/lab/lab.env`** is the single source for the lab address and ports (`LAB_HOST`, `GITEA_PORT`, ...). Ezra, `lab-status`, the wrappers and the knowledge base (`${VAR}` substitution at index time) read it; the few places that cannot (Gitea variables, ufw) are listed in the deployment checklist.
 - **W&B in workflows**: each member stores `WANDB_API_KEY` as a user-level Gitea Actions secret (masked in logs); `WANDB_BASE_URL` is an instance-level variable.
@@ -131,7 +131,7 @@ Real experiments go through Gitea Actions, whose runner (`capacity: 1`) is the q
 6. Lab resource management (see [Lab resource management](#lab-resource-management-actions-first-leases-everywhere)):
    - A. Leases on `flock`, stdlib-only `gpu-lease` writer usable inside job containers, waiting for headroom after taking the lease. (done)
    - B. `/etc/lab/lab.env` loader and template, `${VAR}` substitution in the knowledge base, `EZRA_*` lab-wide defaults. (done)
-   - C. `lab-status` service: resource page, JSON API, SQLite history and event log, Ollama unloading, stale lease cleanup, optional Gitea Actions queue.
+   - C. `lab-status` service: resource page, JSON API, SQLite history and event log, Ollama unloading, stale lease cleanup. (done; the Gitea Actions queue needs a Gitea token and is added during deployment)
    - D. `uv` / `python` wrappers on the host.
    - E. Ezra integration: `gpu_status` tool, page link in GPU-busy messages, system prompt guidance (training goes through Gitea Actions).
 7. Deploy on the lab machine, using an untracked `local/` folder in this repository for test material: Ollama system service, tmpfiles, runner mounting the lease directory, ufw, `lab.env`, per-user install, an end-to-end Gitea Actions run with W&B (secrets + variable), measured VRAM needs, and an IP change checklist.

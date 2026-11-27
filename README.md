@@ -123,6 +123,21 @@ gpu-lease run --vram 20G -- uv run train.py   # run an experiment under a 20 GiB
 gpu-lease status                              # GPU memory and live leases
 ```
 
+### Resource status page
+
+`lab-status` runs on the lab machine as a system service (account `labstatus`) and serves a page at `${STATUS_URL}` (port `STATUS_PORT`, default 8090):
+
+- GPU memory, utilisation, temperature and power; host CPU, RAM and swap.
+- Live leases, every process using the GPU, and processes using at least about one CPU core or 4 GiB of RAM. Each process is **registered** (covered by a lease), **Ollama** (the agent's models), or **unregistered** (no lease; its reservation is unknown).
+- History charts, per-person usage for the last 7 days, and an event log (leases starting and ending, unregistered GPU or CPU use, Ollama models unloaded, stale leases removed), kept for 30 days in SQLite.
+
+It also keeps the lease directory tidy and unloads Ollama models when they sit in memory that leases have reserved, which job containers cannot do themselves. JSON is available at `/api/status`, `/api/history?hours=`, `/api/events?limit=` and `/api/usage?days=`.
+
+```shell
+lab-status serve --port 8090          # what the service runs
+lab-status snapshot                   # print the current state as JSON
+```
+
 ### Evaluations
 
 ```shell
@@ -135,11 +150,14 @@ uv run python evals/retrieval.py      # lab docs retrieval quality; needs EZRA_K
 ```
 deploy/ollama/      Modelfiles that build the `ezra` model per machine
 deploy/tmpfiles.d/  Creates the shared /run/gpu-leases directory
+deploy/sysusers.d/  Creates the labstatus system account
+deploy/systemd/     lab-status service unit
 src/ezra/
   cli.py            Terminal UI (rich + prompt_toolkit), `ezra` entry point
   agent/            Tool loop, system prompt, permissions, settings, tools
   knowledge/        Lab docs parsing, redaction, hybrid retrieval index
   gpu/              GPU leases (`gpu-lease`, stdlib only), VRAM checks for Ezra
+  labstatus/        `lab-status` service: collector, SQLite history, web page
   llm/              OpenAI-compatible client, env config, smoke test
 evals/              Tool-calling and retrieval evaluations
 docs/design.md      Target architecture, constraints, roadmap

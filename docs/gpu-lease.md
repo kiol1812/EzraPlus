@@ -4,7 +4,7 @@ A lease tells everyone on the lab machine that an experiment holds part of the G
 
 ## Directory
 
-Leases live in `/run/gpu-leases/` (override with `EZRA_GPU_LEASE_DIR`). It is on tmpfs, so it is empty after a reboot. It is sticky and world-writable, so everyone can take leases but only remove their own; it is owned by `user`, so `lab-status` (run as `user`) can remove stale ones:
+Leases live in `/run/gpu-leases/` (override with `EZRA_GPU_LEASE_DIR`). It is on tmpfs, so it is empty after a reboot. It is sticky and world-writable, so everyone can take leases but only remove their own; it is owned by `labstatus`, so the `lab-status` service (run as that system account) can remove stale ones:
 
 ```shell
 sudo cp deploy/tmpfiles.d/gpu-leases.conf /etc/tmpfiles.d/
@@ -57,7 +57,7 @@ Writers:
 3. Write the lease to a temporary file, lock it, then rename it into place, so readers never see an unlocked new lease.
 4. Release the admission lock, then wait until the GPU really has the memory free before starting the command.
 
-Open files in the directory without `O_CREAT` when they may already exist: `fs.protected_regular` (on by default with systemd) forbids `O_CREAT` on another user's file in a sticky, world-writable directory, even read-only. tmpfiles therefore creates `.admission.lock` at boot, owned by `user`.
+Open files in the directory without `O_CREAT` when they may already exist: `fs.protected_regular` (on by default with systemd) forbids `O_CREAT` on another user's file in a sticky, world-writable directory, even read-only. tmpfiles therefore creates `.admission.lock` at boot, owned by `labstatus`.
 
 ## Rules
 
