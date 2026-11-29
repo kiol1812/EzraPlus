@@ -294,7 +294,7 @@ Each line of output is `RUN` when a case starts, then `PASS` or `FAIL` with:
 .venv/bin/python -u evals/retrieval.py
 ```
 
-It asks 12 fixed questions against the lab docs in `EZRA_KNOWLEDGE_PATHS` (read from `lab.env` like Ezra itself) and checks that the expected section is ranked first (hit@1) or in the top three (hit@3), for BM25 alone, dense (embeddinggemma) alone, and the hybrid that Ezra uses. On the laptop the hybrid scored 12/12 and BM25 5/12. The cases name sections of the current docs, so update `CASES` whenever the docs are reorganised, and add questions for new sections. If hybrid drops while dense stays high, tune `DENSE_WEIGHT` in `src/ezra/knowledge/retrieval.py` with this script.
+It asks 14 fixed questions against the lab docs in `EZRA_KNOWLEDGE_PATHS` (read from `lab.env` like Ezra itself) and checks that the expected section is ranked first (hit@1) or in the top three (hit@3), for BM25 alone, dense (embeddinggemma) alone, and the hybrid that Ezra uses. On the laptop, with the current Lab Server docs, the hybrid scores 13/14 (hit@3 14/14), dense 14/14 and BM25 7/14; the known hybrid miss is the default-shell question (see `design.md`). The cases name sections of the current docs, so update `CASES` whenever the docs are reorganised, and add questions for new sections. If hybrid drops while dense stays high, tune `DENSE_WEIGHT` in `src/ezra/knowledge/retrieval.py` with this script.
 
 ## When the lab IP changes
 
