@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# First-time setup for a lab member, run in their own account:
+#
+#   sudo install -m 755 deploy/bin/lab-setup /usr/local/bin/lab-setup
+#   lab-setup            # set up git, tmux and fish, then check the environment
+#   lab-setup --check    # only check
+#
+# Safe to run again: settings that already exist are left alone.
+
+set -u
+
+check_only=0
+case "${1:-}" in
+    "") ;;
+    --check) check_only=1 ;;
+    *)
+        echo "usage: lab-setup [--check]" >&2
+        exit 2
+        ;;
+esac
+
+lab_env=${LAB_ENV_FILE:-/etc/lab/lab.env}
+if [ -r "$lab_env" ]; then
+    # shellcheck disable=SC1090
+    . "$lab_env"
+fi
+status_url=""
+if [ -n "${LAB_HOST:-}" ] && [ -n "${STATUS_PORT:-}" ]; then
+    status_url="http://$LAB_HOST:$STATUS_PORT"
+fi
+
+problems=0
+ok() { echo "  [ok] $*"; }
+bad() {
+    echo "  [!!] $*"
+    problems=$((problems + 1))
+}
+ask() {
+    local prompt=$1 answer=""
+    # Without a terminal (e.g. run from a script), leave it for the next run.
+    if (exec < /dev/tty) 2> /dev/null; then
+        read -r -p "$prompt" answer < /dev/tty || true
+    fi
+    echo "$answer"
+}
+
+# The wrapper must come first in PATH; say why it does not.
+wrapper() {
+    local name=$1 first
+    first=$(command -v "$name" || true)
+    if [ "$first" = "/usr/local/bin/$name" ]; then
+        ok "$name 經過實驗室的包裝程式"
+    elif [ -n "$first" ] && [ "${first#"$HOME"/}" != "$first" ]; then
+        bad "$name 指向你自己安裝的 $first，會跳過資源檢查與 GPU=；請刪除它（rm $first）"
+    else
+        bad "$name 指向 ${first:-（找不到）}，不是 /usr/local/bin/$name；請通知管理員"
+    fi
+}
+
+setup_git() {
+    echo "git"
+    local name email
+    name=$(git config --global user.name || true)
+    email=$(git config --global user.email || true)
+    if [ -z "$name" ]; then
+        name=$(ask "  git commit 使用的名字（例如 Alice Chen）：")
+        [ -n "$name" ] && git config --global user.name "$name"
+    fi
+    if [ -z "$email" ]; then
+        email=$(ask "  git commit 使用的 email：")
+        [ -n "$email" ] && git config --global user.email "$email"
+    fi
+    git config --global init.defaultBranch > /dev/null || git config --global init.defaultBranch main
+    # Remember the Gitea password for 8 hours, in memory only.
+    git config --global credential.helper > /dev/null ||
+        git config --global credential.helper "cache --timeout=28800"
+    echo "  user $(git config --global user.name || echo '?') <$(git config --global user.email || echo '?')>"
+}
+
+setup_tmux() {
+    echo "tmux"
+    if grep -qs '^set -g mouse on' ~/.tmux.conf; then
+        echo "  已開啟滑鼠操作"
+    else
+        echo 'set -g mouse on' >> ~/.tmux.conf
+        echo "  在 ~/.tmux.conf 開啟滑鼠操作"
+    fi
+}
+
+setup_fish() {
+    echo "fish"
+    local file=~/.config/fish/conf.d/lab.fish
+    if [ -e "$file" ]; then
+        echo "  $file 已存在"
+        return
+    fi
+    mkdir -p "$(dirname "$file")"
+    cat > "$file" << 'EOF'
+# Added by lab-setup; edit or delete freely.
+if status is-interactive
+    abbr -a gls 'gpu-lease status'
+end
+EOF
+    echo "  新增 $file（gls = gpu-lease status）"
+}
+
+check() {
+    echo "環境檢查"
+    wrapper uv
+    wrapper python
+    if command -v gpu-lease > /dev/null && [ -d "${EZRA_GPU_LEASE_DIR:-/run/gpu-leases}" ]; then
+        ok "gpu-lease 可以使用"
+    else
+        bad "找不到 gpu-lease 或 /run/gpu-leases，請通知管理員"
+    fi
+    if [ -d "/opt/lab_data/$USER" ] && [ -w "/opt/lab_data/$USER" ]; then
+        ok "資料目錄 /opt/lab_data/$USER"
+    else
+        bad "/opt/lab_data/$USER 不存在或無法寫入，請管理員建立"
+    fi
+    if command -v ezra > /dev/null; then
+        ok "可以使用 ezra"
+    else
+        bad "找不到 ezra 指令，請通知管理員"
+    fi
+    if [ -s ~/.xinitrc ]; then
+        ok "$HOME/.xinitrc 已建立（遠端桌面）"
+    else
+        bad "缺少 ~/.xinitrc，遠端桌面會連線後立刻關閉；修正：echo 'exec startxfce4' > ~/.xinitrc"
+    fi
+    if [ -n "$(git config --global user.email || true)" ]; then
+        ok "git 已設定名字與 email"
+    else
+        bad "git 沒有設定 email；再執行一次 lab-setup，或 git config --global user.email 你的email"
+    fi
+    if [ -n "$status_url" ] && curl -fsS -m 3 -o /dev/null "$status_url/api/status" 2> /dev/null; then
+        ok "資源狀態頁面 $status_url"
+    else
+        bad "資源狀態頁面 ${status_url:-（lab.env 沒有 LAB_HOST）} 沒有回應"
+    fi
+}
+
+if [ "$check_only" = 0 ]; then
+    echo "設定 $USER 的環境"
+    setup_git
+    setup_tmux
+    setup_fish
+    echo
+fi
+check
+
+echo
+if [ "$problems" = 0 ]; then
+    echo "全部正常。"
+else
+    echo "上面有 $problems 個問題。"
+fi
+cat << EOF
+
+接下來：
+  - 在 Gitea 設定 Actions secret WANDB_API_KEY（見實驗室文件 tools/gitea-actions.md）
+  - 資源狀態頁面：${status_url:-見實驗室文件}
+  - 對實驗室有問題時，在專案資料夾執行 ezra 詢問
+EOF
+[ "$problems" = 0 ]

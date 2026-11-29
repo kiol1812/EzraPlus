@@ -169,8 +169,10 @@ uv run python evals/retrieval.py      # lab docs retrieval quality; needs EZRA_K
 deploy/ollama/      Modelfiles that build the `ezra` model per machine
 deploy/tmpfiles.d/  Creates the shared /run/gpu-leases directory
 deploy/sysusers.d/  Creates the labstatus system account
-deploy/systemd/     lab-status service unit
-deploy/bin/         lab-shim: the uv / python wrapper
+deploy/systemd/     lab-status service unit, lab-storage timer
+deploy/bin/         lab-shim (the uv / python wrapper), lab-adduser and lab-setup (new members)
+deploy/fish/        Login message for fish (announcements, GPU, reservations)
+deploy/profile.d/   The same login message for bash
 src/ezra/
   cli.py            Terminal UI (rich + prompt_toolkit), `ezra` entry point
   agent/            Tool loop, system prompt, permissions, settings, tools

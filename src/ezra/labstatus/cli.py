@@ -11,7 +11,7 @@ from typing import List, Optional
 from ezra import labenv
 from ezra.gpu.gpu_lease import ollama_root
 
-from . import announcements, reservations, storage
+from . import announcements, motd, reservations, storage
 from .collector import Collector
 from .feedback import GiteaWorker
 from .gitea import Gitea, GiteaError, read_token
@@ -55,6 +55,11 @@ def main() -> None:
         help="How often to write history samples. Default 30.",
     )
     sub.add_parser("snapshot", help="Print one snapshot as JSON and exit.")
+    sub.add_parser(
+        "motd",
+        help="Print the login message (announcements, GPU, reservations); "
+        "at logins use the faster python -m ezra.labstatus.motd.",
+    )
     announce = sub.add_parser(
         "announce",
         help="Add, list or remove announcements on the page (writes /etc/lab, needs root).",
@@ -95,6 +100,8 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    if args.action == "motd":
+        sys.exit(motd.main())
     if args.action == "announce":
         sys.exit(manage_announcements(args))
     if args.action == "reservations":

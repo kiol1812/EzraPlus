@@ -287,13 +287,27 @@ To update after a change is pushed to Gitea, as `user`: `cd /srv/lab-docs && git
 
 ## 8. Members
 
-Each member needs their own Linux account (Lab Server docs, "Create User"). Lease holders, the status page and Ezra's file permissions are all per account, so members sharing `user` are indistinguishable. Give each member a data directory, which job containers see as `/lab_data/<name>`:
+Each member needs their own Linux account. Lease holders, the status page and Ezra's file permissions are all per account, so members sharing `user` are indistinguishable. Install the two setup scripts and the login message once:
 
 ```shell
-sudo install -d -o <name> -g <name> -m 755 /opt/lab_data/<name>
+cd /opt/ezra
+sudo install -m 755 deploy/bin/lab-adduser /usr/local/sbin/lab-adduser
+sudo install -m 755 deploy/bin/lab-setup /usr/local/bin/lab-setup
+sudo install -m 644 deploy/fish/lab-login.fish /etc/fish/conf.d/lab-login.fish
+sudo install -m 644 deploy/profile.d/lab-login.sh /etc/profile.d/lab-login.sh
 ```
 
-Files that jobs write there belong to root, because job containers run as root; members can read and delete them but not change them. Nothing else needs to be set up:
+Then, for each member:
+
+```shell
+sudo lab-adduser <name>            # add --sudo for a member who may use sudo
+```
+
+It creates the account with fish and a temporary password that must be changed at the first login, the data directory `/opt/lab_data/<name>` (job containers see it as `/lab_data/<name>`) and `~/.xinitrc` for remote desktop, and prints what is left to do by hand: approve the member on ZeroTier, create the Gitea account, invite them to W&B. Files that jobs write to the data directory belong to root, because job containers run as root; members can read and delete them but not change them.
+
+After logging in and changing the password, the member runs `lab-setup`: it sets git's name, email, default branch and an 8-hour credential cache, turns on the mouse in tmux, adds a `gls` abbreviation for `gpu-lease status` to fish, and checks that `uv` and `python` go through the wrappers, that `gpu-lease`, the data directory, `ezra` and `~/.xinitrc` are there, and that the status page answers. `lab-setup --check` only checks. Interactive logins (SSH, a terminal on the desktop) show the announcements, a GPU summary and current reservations; `set -U LAB_NO_MOTD 1` in fish (or `export LAB_NO_MOTD=1` in `~/.bashrc`) turns that off.
+
+Members need nothing else:
 
 ```shell
 ezra                     # in the project directory; /status shows GPU use, /exit quits

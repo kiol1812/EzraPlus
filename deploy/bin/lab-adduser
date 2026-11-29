@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Create a lab member's account on the lab machine (run as root):
+#
+#   sudo install -m 755 deploy/bin/lab-adduser /usr/local/sbin/lab-adduser
+#   sudo lab-adduser alice            # member
+#   sudo lab-adduser alice --sudo     # member who may use sudo
+#
+# Creates the Linux account (fish, temporary password that must be changed at the
+# first login), the data directory /opt/lab_data/<name> and ~/.xinitrc for remote
+# desktop, then lists what still has to be done by hand (ZeroTier, Gitea, W&B).
+
+set -euo pipefail
+
+usage() {
+    echo "usage: sudo lab-adduser <name> [--sudo]" >&2
+    exit 2
+}
+
+[ $# -ge 1 ] || usage
+name=$1
+shift
+admin=0
+for arg in "$@"; do
+    case "$arg" in
+        --sudo) admin=1 ;;
+        *) usage ;;
+    esac
+done
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "lab-adduser: run as root (sudo)." >&2
+    exit 1
+fi
+if ! [[ "$name" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+    echo "lab-adduser: '$name' is not a valid account name (lowercase letters, digits, _ and -)." >&2
+    exit 1
+fi
+if id "$name" > /dev/null 2>&1; then
+    echo "lab-adduser: account '$name' already exists." >&2
+    exit 1
+fi
+
+lab_env=${LAB_ENV_FILE:-/etc/lab/lab.env}
+if [ -r "$lab_env" ]; then
+    # shellcheck disable=SC1090
+    . "$lab_env"
+fi
+host=${LAB_HOST:-<LAB_HOST>}
+gitea_url="http://$host:${GITEA_PORT:-3000}"
+wandb_url="http://$host:${WANDB_PORT:-8080}"
+
+shell=$(command -v fish || echo /bin/bash)
+useradd -m -s "$shell" "$name"
+
+# A temporary password, shown once; the member must change it at the first login.
+password=$(tr -dc 'A-HJ-NP-Za-km-z2-9' < /dev/urandom | head -c 12 || true)
+echo "$name:$password" | chpasswd
+chage -d 0 "$name"
+
+if [ "$admin" = 1 ]; then
+    usermod -aG wheel "$name"
+fi
+
+install -d -o "$name" -g "$name" -m 755 "/opt/lab_data/$name"
+home=$(getent passwd "$name" | cut -d: -f6)
+install -o "$name" -g "$name" -m 644 /dev/null "$home/.xinitrc"
+echo "exec startxfce4" > "$home/.xinitrc"
+
+cat << EOF
+
+Created '$name'$([ "$admin" = 1 ] && echo " (in wheel, may use sudo)").
+  Shell:              $shell
+  Data directory:     /opt/lab_data/$name
+  Temporary password: $password
+    (give it to the member in person; it must be changed at the first login)
+
+Still to do by hand:
+  1. ZeroTier: approve the member's computer in the network's admin page.
+  2. Gitea: create the account at $gitea_url/-/admin/users/new
+  3. W&B: invite the member's email at $wandb_url
+  4. Tell the member to log in, change the password, and run: lab-setup
+EOF
