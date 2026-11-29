@@ -173,6 +173,27 @@ echo 'import time; time.sleep(60)' > /tmp/sleep.py && GPU=2G python /tmp/sleep.p
 
 The lease appears under "GPU 保留" with you as the holder, and the events list records its start and end.
 
+**Disk space.** Members' home directories are private and the service runs with `ProtectHome=yes`, so a root timer measures disk space and the page only reads the result (`/var/lib/labstatus/storage.json`): filesystems every 10 minutes, each member's home and `/opt/lab_data/<name>` with `du` at most once an hour, at idle priority.
+
+```shell
+sudo install -m 644 deploy/systemd/lab-storage.service deploy/systemd/lab-storage.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now lab-storage.timer
+sudo systemctl start lab-storage.service    # first measurement now; a large /home takes a few minutes
+systemctl list-timers lab-storage.timer --no-pager
+```
+
+**Actions queue and feedback box.** Both need a Gitea token from a site administrator account: Gitea > Settings > Applications > Generate New Token, with the scopes `read:admin` (the Actions runs of every repository), `write:issue` and `read:repository` (feedback becomes an issue in the lab docs repository). Store it where only the service can read it, and name the repository in `lab.env`:
+
+```shell
+sudo install -m 640 -o root -g labstatus /dev/null /etc/lab/gitea-token
+sudoedit /etc/lab/gitea-token                       # paste the token, nothing else
+echo 'LAB_FEEDBACK_REPO=user708/server-docs' | sudo tee -a /etc/lab/lab.env
+sudo systemctl restart lab-status
+sudo -u labstatus /opt/ezra/.venv/bin/lab-status gitea-check
+```
+
+`gitea-check` must report the queue and the repository as `ok`. A forked repository starts with issues turned off: Gitea still accepts new issues through the API, but their pages answer 404, so enable issues in the repository's Settings > Advanced Settings first (`gitea-check` reports this). Without the token the page says the queue is not set up and hides the form; the rest of the page works as before. The page's "相關連結" section lists Gitea, W&B, the lab docs repository and its issues, the example repositories in `LAB_EXAMPLE_REPOS`, and operations links: the Gitea admin and runner pages plus `LAB_OPS_LINKS`. Both lists are comma-separated `[label=]target`, where a target is a full URL or a path on the lab's Gitea, with no spaces (see `deploy/lab.env.example`). Feedback is kept in the history database and opened as an issue right away, or retried every 30 seconds while Gitea is unreachable. Each address may send five per hour.
+
 ## 6. Gitea Actions and W&B
 
 **Runner.** Job containers need the lease directory, `gpu-lease`, and the host time zone. Find the config file the runner really reads, then extend `container.options` **and** `container.valid_volumes` in it. The runner silently drops every `-v` in `options` that is not in `valid_volumes`, and its default `valid_volumes: []` drops them all (including `/opt/lab_data`):
@@ -233,12 +254,12 @@ Anything other than `200` or `30x` means it is blocked. Allow Docker's networks 
 
 ## 7. Lab docs and the knowledge index
 
-The lab docs are a Gitea repository (the Lab Server docs, forked to the `user` account); `/srv/lab-docs` is a clone of it. Only its `docs/` folder is indexed: Markdown guides, plus templates (`.yaml`, `.yml`, `.py`, `.toml`, `Dockerfile`) as whole files. The repository's `README.md` explains its layout and writing rules.
+The lab docs are a Gitea repository (the Lab Server docs, forked to the `user708` account as `user708/server-docs`); `/srv/lab-docs` is a clone of it. Only its `docs/` folder is indexed: Markdown guides, plus templates (`.yaml`, `.yml`, `.py`, `.toml`, `Dockerfile`) as whole files. The repository's `README.md` explains its layout and writing rules.
 
 ```shell
 sudo install -d -o user -g user -m 755 /srv/lab-docs /srv/ezra
 # as user:
-git clone http://<LAB_HOST>:3000/user/<repository>.git /srv/lab-docs
+git clone http://<LAB_HOST>:3000/user708/server-docs.git /srv/lab-docs
 grep EZRA_KNOWLEDGE_PATHS /etc/lab/lab.env  # /srv/lab-docs/docs
 ezra --index                                # writes /srv/ezra/knowledge.json (hybrid)
 ```

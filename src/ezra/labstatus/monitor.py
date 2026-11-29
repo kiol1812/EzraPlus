@@ -45,7 +45,8 @@ class Monitor:
         self.leases: Dict[str, Tuple[str, float]] = {}
         self.seen: Set[Tuple[int, str]] = set()
         self.last_sample = 0.0
-        self.last_prune = 0.0
+        # Archive and prune on the first tick, then daily.
+        self.last_prune = -float(PRUNE_SECONDS)
         self.stop = threading.Event()
 
     def run(self) -> None:
@@ -67,6 +68,7 @@ class Monitor:
             self.store.add_sample(snapshot, interval)
             self.last_sample = now
         if now - self.last_prune >= PRUNE_SECONDS:
+            self.store.archive()
             self.store.prune()
             self.last_prune = now
 

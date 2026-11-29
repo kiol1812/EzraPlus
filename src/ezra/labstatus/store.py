@@ -2,11 +2,13 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import List
+from typing import Dict, List, Optional
 
 from .collector import Snapshot
 
 RETENTION_DAYS = 30
+# Events older than this move to events_archive, which keeps them until RETENTION_DAYS.
+ARCHIVE_DAYS = 7
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS samples (
     ts REAL PRIMARY KEY, gpu_used INTEGER, gpu_total INTEGER, gpu_util INTEGER,
@@ -22,6 +24,14 @@ CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, kind TEXT, message TEXT
 );
 CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
+CREATE TABLE IF NOT EXISTS events_archive (
+    id INTEGER PRIMARY KEY, ts REAL, kind TEXT, message TEXT
+);
+CREATE INDEX IF NOT EXISTS events_archive_ts ON events_archive (ts);
+CREATE TABLE IF NOT EXISTS feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, category TEXT, title TEXT,
+    body TEXT, name TEXT, issue_url TEXT DEFAULT '', error TEXT DEFAULT ''
+);
 """
 
 
@@ -98,13 +108,40 @@ class Store:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def events(self, limit: int = 100) -> List[dict]:
+    def events(
+        self,
+        limit: int = 100,
+        offset: int = 0,
+        archived: bool = False,
+        kind: Optional[str] = None,
+    ) -> List[dict]:
+        table = "events_archive" if archived else "events"
+        where, params = ("WHERE kind = ?", [kind]) if kind else ("", [])
         with self.lock:
             rows = self.db.execute(
-                "SELECT ts, kind, message FROM events ORDER BY id DESC LIMIT ?",
-                (limit,),
+                f"SELECT ts, kind, message FROM {table} {where} "
+                "ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def event_counts(self, archived: bool = False) -> Dict[str, int]:
+        table = "events_archive" if archived else "events"
+        with self.lock:
+            rows = self.db.execute(
+                f"SELECT kind, COUNT(*) AS n FROM {table} GROUP BY kind"
+            ).fetchall()
+        return {row["kind"]: row["n"] for row in rows}
+
+    def archive(self, days: float = ARCHIVE_DAYS) -> None:
+        cutoff = time.time() - days * 86400
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT OR IGNORE INTO events_archive SELECT id, ts, kind, message "
+                "FROM events WHERE ts < ?",
+                (cutoff,),
+            )
+            self.db.execute("DELETE FROM events WHERE ts < ?", (cutoff,))
 
     def usage(self, days: float) -> List[dict]:
         """Per person and kind: GPU memory-time (GiB-hours) and time on the GPU."""
@@ -123,8 +160,52 @@ class Store:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def add_feedback(self, fields: Dict[str, str]) -> int:
+        with self.lock, self.db:
+            cursor = self.db.execute(
+                "INSERT INTO feedback (ts, category, title, body, name) VALUES (?,?,?,?,?)",
+                (
+                    time.time(),
+                    fields["category"],
+                    fields["title"],
+                    fields["body"],
+                    fields["name"],
+                ),
+            )
+        return int(cursor.lastrowid)
+
+    def feedback(self, feedback_id: int) -> Optional[dict]:
+        with self.lock:
+            row = self.db.execute(
+                "SELECT * FROM feedback WHERE id = ?", (feedback_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def pending_feedback(self) -> List[dict]:
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT * FROM feedback WHERE issue_url = '' ORDER BY id"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def recent_feedback(self, limit: int = 20) -> List[dict]:
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT * FROM feedback ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def mark_feedback(
+        self, feedback_id: int, issue_url: str = "", error: str = ""
+    ) -> None:
+        with self.lock, self.db:
+            self.db.execute(
+                "UPDATE feedback SET issue_url = ?, error = ? WHERE id = ?",
+                (issue_url, error, feedback_id),
+            )
+
     def prune(self, days: float = RETENTION_DAYS) -> None:
         cutoff = time.time() - days * 86400
         with self.lock, self.db:
-            for table in ("samples", "process_samples", "events"):
+            for table in ("samples", "process_samples", "events", "events_archive"):
                 self.db.execute(f"DELETE FROM {table} WHERE ts < ?", (cutoff,))

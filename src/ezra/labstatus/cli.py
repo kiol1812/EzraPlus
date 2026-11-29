@@ -5,11 +5,15 @@ import signal
 import sys
 import threading
 from pathlib import Path
+from typing import List, Optional
 
 from ezra import labenv
 from ezra.gpu.gpu_lease import ollama_root
 
+from . import storage
 from .collector import Collector
+from .feedback import GiteaWorker
+from .gitea import Gitea, GiteaError, read_token
 from .monitor import Monitor
 from .server import serve
 from .store import Store
@@ -42,9 +46,43 @@ def main() -> None:
         help="How often to write history samples. Default 30.",
     )
     sub.add_parser("snapshot", help="Print one snapshot as JSON and exit.")
+    sub.add_parser(
+        "gitea-check",
+        help="Check the Gitea token, the Actions queue and the feedback repository.",
+    )
+    scan_parser = sub.add_parser(
+        "storage-scan",
+        help="Measure disk space per filesystem and per member (run as root by a timer).",
+    )
+    scan_parser.add_argument(
+        "--file", type=Path, default=None, help="Output JSON file."
+    )
+    scan_parser.add_argument(
+        "--du-seconds",
+        type=float,
+        default=storage.DU_SECONDS,
+        help="Reuse members' usage measured within this many seconds. Default 3600.",
+    )
     args = parser.parse_args()
 
+    if args.action == "storage-scan":
+        result = storage.scan(args.file, args.du_seconds)
+        print(
+            f"{len(result['filesystems'])} filesystems, {len(result['members'])} members"
+        )
+        return
+
     lab = labenv.load()
+    gitea_url = os.getenv("GITEA_URL") or lab.get("GITEA_URL")
+    gitea = (
+        Gitea(gitea_url, read_token(lab.get("LAB_GITEA_TOKEN_FILE")))
+        if gitea_url
+        else None
+    )
+    feedback_repo = os.getenv("LAB_FEEDBACK_REPO") or lab.get("LAB_FEEDBACK_REPO")
+
+    if args.action == "gitea-check":
+        sys.exit(gitea_check(gitea, feedback_repo))
     collector = Collector(
         ollama_root(os.getenv("EZRA_BASE_URL") or lab.get("EZRA_BASE_URL"))
     )
@@ -60,20 +98,142 @@ def main() -> None:
 
     store = Store(args.db or default_db())
     monitor = Monitor(collector, store, args.sample_seconds)
+    wandb_url = os.getenv("WANDB_URL") or lab.get("WANDB_URL")
     links = {
-        key.removesuffix("_URL").lower(): lab[key]
-        for key in ("GITEA_URL", "WANDB_URL")
-        if key in lab
+        name: url for name, url in (("gitea", gitea_url), ("wandb", wandb_url)) if url
     }
+    docs_repo = os.getenv("LAB_DOCS_REPO") or lab.get("LAB_DOCS_REPO") or feedback_repo
+    examples = os.getenv("LAB_EXAMPLE_REPOS") or lab.get("LAB_EXAMPLE_REPOS") or ""
+    operations = os.getenv("LAB_OPS_LINKS") or lab.get("LAB_OPS_LINKS") or ""
+    links["resources"] = resources(
+        gitea_url, wandb_url, docs_repo, examples, operations
+    )
     port = args.port or int(lab.get("STATUS_PORT", DEFAULT_PORT))
-    server = serve(monitor, args.host, port, links)
+    worker = GiteaWorker(store, gitea, feedback_repo)
+    server = serve(monitor, worker, args.host, port, links)
 
     def shutdown(*_) -> None:
         monitor.stop.set()
+        worker.stop.set()
+        worker.wake.set()
         threading.Thread(target=server.shutdown).start()
 
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
     threading.Thread(target=monitor.run, daemon=True).start()
+    threading.Thread(target=worker.run, daemon=True).start()
     print(f"lab-status: serving on http://{args.host}:{port}", flush=True)
     server.serve_forever()
+
+
+def describe(path: str, repo: str) -> str:
+    """ "owner/name · file" for a file view on Gitea or GitHub, else owner/name."""
+    for marker in ("/src/branch/", "/blob/", "/tree/"):
+        if marker in path:
+            rest = path.split(marker, 1)[1].split("/", 1)
+            return f"{repo} · {rest[1]}" if len(rest) > 1 else repo
+    return repo
+
+
+def parse_links(
+    value: str, group: str, note: str, gitea_url: Optional[str]
+) -> List[tuple]:
+    """Comma-separated "[label=]target"; a target is a URL or a path on the lab's Gitea."""
+    items = []
+    for entry in filter(None, (part.strip() for part in value.split(","))):
+        label, _, target = (
+            entry.rpartition("=") if "=" in entry.split("/")[0] else ("", "", entry)
+        )
+        if target.startswith(("http://", "https://")):
+            url = target
+            path = target.split("://", 1)[1]
+            # Without a label, name it owner/name, skipping the host.
+            parts = path.rstrip("/").split("/")[1:3]
+        elif gitea_url:
+            url = f"{gitea_url}/{target.strip('/')}"
+            path = target.strip("/")
+            parts = path.split("/")[:2]
+        else:
+            continue
+        name = "/".join(parts).removesuffix(".git") or path
+        items.append(
+            (group, label or name, url, describe(path, name) if label else note)
+        )
+    return items
+
+
+def resources(
+    gitea_url: Optional[str],
+    wandb_url: Optional[str],
+    docs_repo: Optional[str],
+    examples: str,
+    operations: str,
+) -> List[dict]:
+    """Links for the page, grouped; see LAB_EXAMPLE_REPOS and LAB_OPS_LINKS in lab.env."""
+    items = [
+        ("服務", "Gitea", gitea_url, "程式碼與 Gitea Actions"),
+        ("服務", "W&B", wandb_url, "實驗紀錄與訓練曲線"),
+        ("服務", "事件紀錄", "/events", "近一週與封存的事件"),
+    ]
+    if gitea_url and docs_repo:
+        items += [
+            ("文件與範例", "實驗室文件", f"{gitea_url}/{docs_repo}", docs_repo),
+            (
+                "文件與範例",
+                "意見與回覆",
+                f"{gitea_url}/{docs_repo}/issues",
+                "意見箱開出的 issue",
+            ),
+        ]
+    items += parse_links(examples, "文件與範例", "範例", gitea_url)
+    if gitea_url:
+        items += [
+            (
+                "維運",
+                "Gitea 網站管理",
+                f"{gitea_url}/-/admin",
+                "帳號、Actions 變數（管理員）",
+            ),
+            (
+                "維運",
+                "Runner 狀態",
+                f"{gitea_url}/-/admin/actions/runners",
+                "Gitea Actions runner（管理員）",
+            ),
+        ]
+    items += parse_links(operations, "維運", "維運", gitea_url)
+    return [
+        {"group": group, "label": label, "url": url, "note": note}
+        for group, label, url, note in items
+        if url
+    ]
+
+
+def gitea_check(gitea, repo) -> int:
+    if gitea is None:
+        print("GITEA_URL is not set (lab.env: LAB_HOST and GITEA_PORT).")
+        return 1
+    print(f"Gitea: {gitea.base_url}")
+    if not gitea.token:
+        print("No token: create /etc/lab/gitea-token (root:labstatus, mode 640).")
+        return 1
+    ok = True
+    try:
+        runs = gitea.active_runs()
+        print(f"Actions queue: ok, {len(runs)} waiting or running")
+        for run in runs:
+            print(
+                f"  {run.status:<12} {run.repo} #{run.number} {run.title} ({run.actor})"
+            )
+    except GiteaError as e:
+        print(f"Actions queue: {e}")
+        ok = False
+    if not repo:
+        print("Feedback: LAB_FEEDBACK_REPO is not set in lab.env.")
+        return 1
+    try:
+        print(f"Feedback repository: ok, {gitea.check_repo(repo)}")
+    except GiteaError as e:
+        print(f"Feedback repository: {e}")
+        ok = False
+    return 0 if ok else 1

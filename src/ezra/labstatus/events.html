@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>事件紀錄</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  .events-page { max-width: 1100px; margin: 0 auto; padding: 22px 16px 24px; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 20px 0 12px; }
+  .toolbar select { font: 14px var(--sans); color: var(--text); background: var(--bg); border: 0.8px solid var(--card-line);
+    border-radius: 3px; padding: 3px 8px; }
+  .load { text-align: center; margin-top: 14px; }
+  .load button { font: 14px var(--sans); background: none; border: 0.8px solid var(--card-line); color: var(--primary);
+    border-radius: 3px; padding: 4px 18px; cursor: pointer; }
+</style>
+</head>
+<body>
+<main class="events-page">
+  <header>
+    <div>
+      <div class="kicker">Lab 708 · Events</div>
+      <div class="title"><h1>事件紀錄</h1></div>
+    </div>
+    <div class="meta"><a href="/">回到資源狀態</a><button class="theme" id="theme" type="button"></button><div id="error"></div></div>
+  </header>
+
+  <div class="toolbar">
+    <div class="range" id="scope"><button data-archived="0" class="on">近一週</button><button data-archived="1">封存（7 至 30 天前）</button></div>
+    <label class="note">類別 <select id="kind"><option value="">全部</option></select></label>
+  </div>
+  <p class="note" id="summary"></p>
+  <ul class="events" id="events"></ul>
+  <div class="load"><button type="button" id="more" hidden>載入更多</button></div>
+
+  <footer><span class="rule short"></span><span>Lab 708 · EzraPlus</span><span class="rule long"></span></footer>
+</main>
+
+<script src="/static/common.js"></script>
+<script>
+const KINDS = {
+  lease_start: "lease 開始", lease_end: "lease 結束", stale: "清除失效 lease", ollama: "卸載 Ollama 模型",
+  unregistered_gpu: "未登記的 GPU 使用", unregistered_load: "未登記的高負載", feedback: "意見箱", error: "錯誤",
+};
+const PAGE_SIZE = 100;
+let archived = false, kind = "", offset = 0;
+
+function renderKinds(counts) {
+  const select = document.getElementById("kind");
+  const options = Object.entries(counts).sort(([a], [b]) => (KINDS[a] || a).localeCompare(KINDS[b] || b));
+  select.replaceChildren(el("option", { value: "" }, "全部"),
+    ...options.map(([k, n]) => el("option", { value: k }, `${KINDS[k] || k}（${n}）`)));
+  select.value = counts[kind] ? kind : "";
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  setText("summary", archived
+    ? `封存 ${total} 筆：超過 7 天的事件會移到這裡，30 天後刪除。`
+    : `近一週 ${total} 筆，最新的在最上面。`);
+}
+
+async function load(reset) {
+  if (reset) { offset = 0; document.getElementById("events").replaceChildren(); }
+  const query = new URLSearchParams({ archived: archived ? "1" : "0", limit: PAGE_SIZE, offset });
+  if (kind) query.set("kind", kind);
+  try {
+    const data = await get("/api/events?" + query);
+    if (reset) renderKinds(data.counts);
+    const list = document.getElementById("events");
+    list.append(...data.events.map((e) => el("li", {}, el("time", {}, clock(e.ts)), e.message)));
+    if (!list.children.length) list.replaceChildren(el("li", { class: "empty" }, "沒有符合的事件。"));
+    offset += data.events.length;
+    document.getElementById("more").hidden = data.events.length < PAGE_SIZE;
+    setText("error", "");
+  } catch (e) { setText("error", "無法取得事件紀錄（" + e.message + "）"); }
+}
+
+document.getElementById("scope").addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  archived = button.dataset.archived === "1";
+  kind = "";
+  for (const b of document.querySelectorAll("#scope button")) b.classList.toggle("on", b === button);
+  load(true);
+});
+document.getElementById("kind").addEventListener("change", (event) => { kind = event.target.value; load(true); });
+document.getElementById("more").addEventListener("click", () => load(false));
+load(true);
+</script>
+</body>
+</html>

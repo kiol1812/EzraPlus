@@ -1,0 +1,13 @@
+# Measures disk space per filesystem and per member for the lab-status page.
+# Runs as root, because members' home directories are private; it only writes
+# /var/lib/labstatus/storage.json. Started by lab-storage.timer.
+
+[Unit]
+Description=Measure disk space for the lab status page
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/lab/lab.env
+ExecStart=/opt/ezra/.venv/bin/lab-status storage-scan
+Nice=19
+IOSchedulingClass=idle

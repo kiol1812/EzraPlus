@@ -1,0 +1,11 @@
+# Filesystem totals every 10 minutes; members' usage (du) at most once an hour.
+
+[Unit]
+Description=Measure disk space for the lab status page
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

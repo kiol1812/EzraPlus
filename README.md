@@ -149,7 +149,7 @@ Ezra's `gpu_status` tool reads `/api/status` (falling back to `nvidia-smi` and t
 
 When experiments leave no room for Ezra's model, Ezra cannot answer at all. It then says so and prints the same resource summary without the model, and `/status` shows it at any time. The tool and the lab guidance in Ezra's system prompt (training goes through Gitea Actions, short tests use `GPU=`) appear only where the lab resource system exists.
 
-It also keeps the lease directory tidy and unloads Ollama models when they sit in memory that leases have reserved, which job containers cannot do themselves. JSON is available at `/api/status`, `/api/history?hours=`, `/api/events?limit=` and `/api/usage?days=`.
+It also keeps the lease directory tidy and unloads Ollama models when they sit in memory that leases have reserved, which job containers cannot do themselves. JSON is available at `/api/status`, `/api/history?hours=`, `/api/events?limit=&offset=&kind=&archived=1` and `/api/usage?days=`. `/api/storage` serves the disk space that the root timer `lab-storage` measures (`lab-status storage-scan`). The main page lists the last 5 events; `/events` pages through all of them. Events older than 7 days move to an archive, and everything is deleted after 30 days.
 
 ```shell
 lab-status serve --port 8090          # what the service runs

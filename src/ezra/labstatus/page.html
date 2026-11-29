@@ -4,129 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>實驗室資源狀態</title>
-<style>
-  /* Palette and type follow the lab slide theme (theme-academic / slide-kit). */
-  :root {
-    --navy: #0E3445; --primary: #334E86; --accent: #F9604D; --surface: #467886;
-    --muted: #7F7F7F; --section-muted: #B7C3C6;
-    --bg: #ffffff; --text: #1a1a1a; --line: #c9d0dc;
-    --card-fill: #f4f6fa; --card-line: #8596b6;
-    --tag-fill: #d6dce7; --callout: #eceef3;
-    --reserved: #fbb0a6; --track: #e9ecf2; --th-bg: #334E86;
-    --serif: "Times New Roman", Tinos, "Liberation Serif", "Noto Serif CJK TC", "Noto Serif TC", PMingLiU, serif;
-    --sans: "Noto Sans CJK TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
-    --mono: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, monospace;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --navy: #d7e3ea; --primary: #7f9fd8; --accent: #ff8a7a; --surface: #7fb0bd;
-      --muted: #9aa4ae; --section-muted: #55646b;
-      --bg: #0b1a22; --text: #e4e9ee; --line: #2c4250;
-      --card-fill: #10242f; --card-line: #3d5a7a;
-      --tag-fill: #1d3550; --callout: #132a36;
-      --reserved: #8a3f37; --track: #1b3140; --th-bg: #2b4778;
-    }
-  }
-  :root[data-theme="dark"] {
-    --navy: #d7e3ea; --primary: #7f9fd8; --accent: #ff8a7a; --surface: #7fb0bd;
-    --muted: #9aa4ae; --section-muted: #55646b;
-    --bg: #0b1a22; --text: #e4e9ee; --line: #2c4250;
-    --card-fill: #10242f; --card-line: #3d5a7a;
-    --tag-fill: #1d3550; --callout: #132a36;
-    --reserved: #8a3f37; --track: #1b3140; --th-bg: #2b4778;
-  }
-  * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 var(--serif); }
-  .layout { max-width: 1400px; margin: 0 auto; padding: 0 16px; display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 36px; }
-  main { min-width: 0; padding: 22px 0 24px; }
-
-  /* Side contents, styled after the slide footer navigation */
-  .side { position: sticky; top: 0; align-self: start; height: 100vh; padding: 28px 0; display: flex; flex-direction: column; }
-  .side .kicker { margin-bottom: 12px; }
-  .side nav { border-left: 2.25px solid var(--navy); display: flex; flex-direction: column; }
-  .side a { font: 14px/1.4 var(--sans); color: var(--section-muted); text-decoration: none; padding: 6px 0 6px 12px;
-    margin-left: -2.25px; border-left: 4px solid transparent; }
-  .side a .num { display: inline-block; width: 24px; font-variant-numeric: tabular-nums; }
-  .side a:hover { color: var(--primary); }
-  .side a.on { color: var(--navy); font-weight: 700; border-left-color: var(--navy); }
-  @media (max-width: 900px) { .layout { display: block; } .side { display: none; } }
-
-  .theme { font: 12px var(--sans); background: none; border: 0.8px solid var(--card-line); color: var(--muted);
-    border-radius: 3px; padding: 1px 9px; margin-left: 12px; cursor: pointer; }
-  .theme:hover { color: var(--primary); border-color: var(--primary); }
-  a { color: var(--surface); }
-
-  .kicker { font: 600 12px/1 var(--sans); letter-spacing: 0.28em; color: var(--muted); text-transform: uppercase; }
-  .title { display: flex; align-items: center; gap: 12px; margin: 6px 0 0; }
-  .title::before { content: ""; width: 7px; align-self: stretch; background: var(--navy); }
-  h1, h2 { font-family: var(--serif); font-weight: 700; color: var(--navy); margin: 0; line-height: 1.15; }
-  h1 { font-size: 34px; }
-  h2 { font-size: 23px; }
-  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 10px 24px;
-    padding-bottom: 14px; border-bottom: 2.25px solid var(--navy); }
-  .meta { font: 13px/1.6 var(--sans); color: var(--muted); text-align: right; }
-  .meta a { font-weight: 600; text-decoration: none; margin-left: 12px; }
-  #error { color: var(--accent); }
-
-  section { margin-top: 30px; scroll-margin-top: 12px; }
-  section > .title { margin-bottom: 12px; }
-
-  .stats { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); margin-top: 20px; }
-  .card { background: var(--card-fill); border: 0.8px solid var(--card-line); border-radius: 6px; padding: 12px 14px; }
-  .tag { display: inline-block; font: 700 14px/1.3 var(--serif); padding: 1px 7px; border-radius: 3px;
-    background: var(--tag-fill); border: 0.8px solid var(--card-line); color: var(--primary); white-space: nowrap; }
-  .value { font: 700 30px/1.2 var(--serif); color: var(--navy); margin-top: 8px; font-variant-numeric: tabular-nums; }
-  .value small { font-size: 18px; color: var(--muted); font-weight: 400; }
-  .note { font: 13px/1.5 var(--sans); color: var(--muted); margin-top: 4px; }
-  .meter { position: relative; height: 9px; background: var(--track); border-radius: 2px; overflow: hidden; margin-top: 10px; }
-  .meter span { position: absolute; top: 0; bottom: 0; left: 0; }
-  .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; font: 12px/1.6 var(--sans); color: var(--muted); margin-top: 6px; }
-  .swatch { display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px; }
-
-  .table-wrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 14.5px; font-variant-numeric: tabular-nums; }
-  th { background: var(--th-bg); color: #fff; font-weight: 700; text-align: left; padding: 5px 9px;
-    border: 1px solid var(--th-bg); white-space: nowrap; }
-  td { padding: 5px 9px; border: 1px solid var(--line); vertical-align: top; }
-  td.num, th.num { text-align: right; white-space: nowrap; }
-  td.nowrap { white-space: nowrap; }
-  td.cmd { font: 12.5px/1.45 var(--mono); word-break: break-all; min-width: 240px; }
-  .empty { font: 14px var(--sans); color: var(--muted); padding: 10px 2px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-  .kind { display: inline-block; font: 700 12.5px/1.35 var(--sans); padding: 0 7px; border-radius: 3px; border: 0.8px solid; white-space: nowrap; }
-  .kind.registered { color: var(--primary); border-color: var(--primary); background: var(--tag-fill); }
-  .kind.unknown { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-  .kind.ollama { color: var(--surface); border-color: var(--surface); background: color-mix(in srgb, var(--surface) 12%, transparent); }
-  .warn { color: var(--accent); }
-
-  .chart-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
-  .chart-head .title { margin: 6px 0 0; }
-  .range { font-family: var(--sans); }
-  .range button { font: 13px var(--sans); background: none; border: 0.8px solid var(--card-line); color: var(--muted);
-    border-radius: 3px; padding: 2px 10px; cursor: pointer; margin-left: 4px; }
-  .range button.on { background: var(--th-bg); border-color: var(--th-bg); color: #fff; }
-  .charts { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
-  svg { width: 100%; height: 160px; display: block; }
-  svg text { fill: var(--muted); font: 11px var(--sans); }
-
-  .split { display: grid; gap: 14px 28px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
-  .events { list-style: none; margin: 0; padding: 0; max-height: 380px; overflow-y: auto; border-top: 1px solid var(--line); }
-  .events li { padding: 6px 2px; border-bottom: 1px solid var(--line); font-size: 14.5px; }
-  .events time { font: 12.5px var(--sans); color: var(--muted); margin-right: 10px; white-space: nowrap; }
-
-  .callout { background: var(--callout); border-left: 5px solid var(--navy); border-radius: 0 6px 6px 0; padding: 12px 16px; }
-  .callout h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font: 700 20px var(--serif); color: var(--primary); }
-  .callout h3::before { content: "i"; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
-    background: var(--primary); color: var(--bg); font: 700 12px var(--serif); }
-  .callout p { margin: 4px 0; }
-  code { font: 13px var(--mono); background: var(--tag-fill); padding: 1px 5px; border-radius: 3px; }
-
-  footer { display: flex; align-items: center; gap: 10px; margin-top: 28px; font: 14px var(--sans); color: var(--navy); }
-  footer .rule { height: 2.25px; background: var(--navy); }
-  footer .short { width: 18px; flex: none; }
-  footer .long { flex: 1; }
-  @media (max-width: 640px) { h1 { font-size: 28px; } }
-</style>
+<link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <div class="layout">
@@ -163,21 +41,28 @@
     <div class="table-wrap" id="leases"></div>
   </section>
 
+  <section id="actions-section">
+    <div class="kicker">02 · Actions Queue</div>
+    <div class="title"><h2>Gitea Actions 佇列</h2></div>
+    <p class="note" id="actions-note">runner 一次執行一個 job，其他的依序排隊。</p>
+    <div class="table-wrap" id="actions"></div>
+  </section>
+
   <section id="gpu-section">
-    <div class="kicker">02 · GPU Processes</div>
+    <div class="kicker">03 · GPU Processes</div>
     <div class="title"><h2>使用 GPU 的程序</h2></div>
     <div class="table-wrap" id="gpu-procs"></div>
   </section>
 
   <section id="heavy-section">
-    <div class="kicker">03 · Heavy Processes</div>
+    <div class="kicker">04 · Heavy Processes</div>
     <div class="title"><h2>高負載程序</h2></div>
     <p class="note">CPU 接近 1 核以上，或記憶體 4 GiB 以上；沒有 lease 的程序標為「未登記」，保留量記為未知。</p>
     <div class="table-wrap" id="heavy"></div>
   </section>
 
   <section id="history-section">
-    <div class="kicker">04 · History</div>
+    <div class="kicker">05 · History</div>
     <div class="chart-head">
       <div class="title"><h2>歷史紀錄</h2></div>
       <div class="range" id="range"><button data-h="6">6 小時</button><button data-h="24" class="on">24 小時</button><button data-h="168">7 天</button></div>
@@ -189,18 +74,50 @@
     </div>
   </section>
 
+  <section id="storage-section">
+    <div class="kicker">06 · Storage</div>
+    <div class="title"><h2>儲存空間</h2></div>
+    <p class="note" id="storage-note"></p>
+    <div class="stats" id="filesystems"></div>
+    <h3 class="subhead">各成員用量</h3>
+    <div class="table-wrap" id="members"></div>
+  </section>
+
   <div class="split">
     <section id="usage-section">
-      <div class="kicker">05 · Usage</div>
+      <div class="kicker">07 · Usage</div>
       <div class="title"><h2>近 7 天使用量</h2></div>
       <div class="table-wrap" id="usage"></div>
     </section>
     <section id="events-section">
-      <div class="kicker">06 · Events</div>
+      <div class="kicker">08 · Events</div>
       <div class="title"><h2>事件紀錄</h2></div>
       <ul class="events" id="events"></ul>
+      <p class="more"><a href="/events">查看全部事件紀錄（近一週與封存）</a></p>
     </section>
   </div>
+
+  <section id="feedback-section">
+    <div class="kicker">09 · Feedback</div>
+    <div class="title"><h2>意見箱</h2></div>
+    <p class="note">對實驗室環境、文件或這個頁面的建議與問題回報。送出後會在 Gitea 開成 issue，管理員會在那裡回覆；名字可以不填。</p>
+    <form class="form" id="feedback" hidden>
+      <div class="row">
+        <label>類別<select name="category"><option>建議</option><option>問題回報</option><option>文件錯誤</option><option>其他</option></select></label>
+        <label>名字（選填）<input name="name" maxlength="40" autocomplete="name"></label>
+      </div>
+      <label>標題<input name="title" maxlength="100" required></label>
+      <label>內容<textarea name="body" maxlength="5000" required></textarea></label>
+      <div class="submit"><button type="submit">送出</button><span class="note" id="feedback-result"></span></div>
+    </form>
+    <div class="empty" id="feedback-off">意見箱尚未設定。</div>
+  </section>
+
+  <section id="links-section">
+    <div class="kicker">10 · Links</div>
+    <div class="title"><h2>相關連結</h2></div>
+    <div id="resources"></div>
+  </section>
 
   <section id="help-section">
     <div class="callout">
@@ -214,32 +131,26 @@
 </main>
 </div>
 
+<script src="/static/common.js"></script>
 <script>
 const KIND = { registered: "已登記", unknown: "未登記", ollama: "Ollama" };
-const SECTIONS = [["overview", "", "總覽"], ["leases-section", "01", "保留"], ["gpu-section", "02", "GPU"],
-  ["heavy-section", "03", "負載"], ["history-section", "04", "歷史"], ["usage-section", "05", "使用量"],
-  ["events-section", "06", "事件"], ["help-section", "", "使用說明"]];
+const SECTIONS = [["overview", "", "總覽"], ["leases-section", "01", "保留"], ["actions-section", "02", "佇列"],
+  ["gpu-section", "03", "GPU"], ["heavy-section", "04", "負載"], ["history-section", "05", "歷史"],
+  ["storage-section", "06", "儲存"], ["usage-section", "07", "使用量"], ["events-section", "08", "事件"],
+  ["feedback-section", "09", "意見箱"], ["links-section", "10", "連結"],
+  ["help-section", "", "使用說明"]];
 let hours = 24, pageVersion = null;
 
-function el(tag, props = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (key === "class") node.className = value; else node.setAttribute(key, value);
-  }
-  for (const child of children) node.append(child instanceof Node ? child : String(child ?? ""));
-  return node;
-}
 const gib = (mib) => mib == null ? "未知" : (mib / 1024).toFixed(1) + " GiB";
 const pct = (v) => v == null ? "–" : Math.round(v) + "%";
-const clock = (ts) => new Date(ts * 1000).toLocaleString("zh-TW", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 function elapsed(ts) {
+  if (ts == null) return "–";
   const m = Math.floor((Date.now() / 1000 - ts) / 60);
   if (m < 1) return "不到 1 分鐘";
   return m >= 60 ? `${Math.floor(m / 60)} 小時 ${m % 60} 分鐘` : `${m} 分鐘`;
 }
 // Long commands are cut in the table; the full text is in the tooltip.
 const command = (text) => el("span", { title: text }, text.length > 120 ? text.slice(0, 117) + "..." : text);
-const setText = (id, text) => { document.getElementById(id).textContent = text; };
 const kind = (k) => el("span", { class: "kind " + k }, KIND[k] || k);
 
 function value(id, main, rest) {
@@ -258,11 +169,13 @@ function table(id, headers, rows, emptyText) {
 }
 
 function renderStatus(s) {
-  if (pageVersion && s.page_version && s.page_version !== pageVersion) location.reload();
+  // A new page version reloads the page, but not while feedback is being written.
+  if (pageVersion && s.page_version && s.page_version !== pageVersion && !feedbackDirty()) location.reload();
   pageVersion = s.page_version;
   setText("updated", "更新於 " + new Date(s.time * 1000).toLocaleTimeString("zh-TW", { hour12: false }));
   const names = { gitea: "Gitea", wandb: "W&B" };
-  document.getElementById("links").replaceChildren(...Object.entries(s.links || {}).map(([k, url]) =>
+  renderResources((s.links || {}).resources || []);
+  document.getElementById("links").replaceChildren(...Object.entries(s.links || {}).filter(([k]) => k !== "resources").map(([k, url]) =>
     el("a", { href: url, target: "_blank", rel: "noopener" }, names[k] || k)));
 
   const g = s.gpu;
@@ -293,7 +206,61 @@ function renderStatus(s) {
     [pct(p.cpu_percent), "num"], [gib(p.rss_mib), "num"]];
   table("gpu-procs", headers, s.gpu_processes.map(row), "沒有程序在使用 GPU。");
   table("heavy", headers, s.heavy_processes.map(row), "沒有高負載程序。");
+  renderActions(s.actions);
+  document.getElementById("feedback").hidden = !s.feedback_enabled;
+  document.getElementById("feedback-off").hidden = !!s.feedback_enabled;
 }
+
+function renderActions(a) {
+  if (!a || !a.enabled) {
+    table("actions", [], [], "尚未設定 Gitea token，無法顯示佇列。");
+    return;
+  }
+  setText("actions-note", a.error ? `無法取得佇列：${a.error}` : "runner 一次執行一個 job，其他的依序排隊。");
+  document.getElementById("actions-note").classList.toggle("warn", !!a.error);
+  const link = (r) => r.url ? el("a", { href: r.url, target: "_blank", rel: "noopener" }, `${r.repo} #${r.number ?? ""}`) : `${r.repo} #${r.number ?? ""}`;
+  table("actions", [["狀態"], ["Repository"], ["Workflow"], ["標題"], ["觸發者"], ["時間", "num"]],
+    (a.runs || []).map((r) => [[el("span", { class: "kind " + (r.running ? "registered" : "ollama") }, r.running ? "執行中" : "排隊中")],
+      [link(r), "nowrap"], [r.workflow], [r.title], [r.actor],
+      [r.running ? "已執行 " + elapsed(r.started_at || r.created_at) : "已等待 " + elapsed(r.created_at), "num"]]),
+    "目前沒有執行中或排隊的 job。");
+}
+
+// The feedback draft is kept per browser, so a reload or a closed tab does not lose it.
+const DRAFT_KEY = "lab-status-feedback-draft";
+const feedbackForm = document.getElementById("feedback");
+const feedbackDirty = () => ["title", "body"].some((name) => feedbackForm.elements[name].value.trim());
+function saveDraft() {
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify(Object.fromEntries(new FormData(feedbackForm)))); } catch {}
+}
+function restoreDraft() {
+  let draft = null;
+  try { draft = JSON.parse(localStorage.getItem(DRAFT_KEY)); } catch {}
+  for (const [name, value] of Object.entries(draft || {})) {
+    if (feedbackForm.elements[name]) feedbackForm.elements[name].value = value;
+  }
+}
+function clearDraft() { try { localStorage.removeItem(DRAFT_KEY); } catch {} }
+feedbackForm.addEventListener("input", saveDraft);
+restoreDraft();
+
+document.getElementById("feedback").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.target, button = form.querySelector("button"), result = document.getElementById("feedback-result");
+  button.disabled = true; result.textContent = "送出中…"; result.classList.remove("warn");
+  try {
+    const response = await fetch("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.fromEntries(new FormData(form))) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || response.status);
+    form.reset(); clearDraft();
+    result.replaceChildren(...(data.url
+      ? ["已送出，", el("a", { href: data.url, target: "_blank", rel: "noopener" }, "在 Gitea 查看"), "。"]
+      : ["已收到，稍後會自動送到 Gitea。"]));
+  } catch (e) {
+    result.textContent = "送出失敗：" + e.message; result.classList.add("warn");
+  } finally { button.disabled = false; }
+});
 
 function chart(id, ts, series, maxY, unit) {
   const svg = document.getElementById(id), W = 400, H = 160, L = 34, B = 18;
@@ -330,6 +297,45 @@ function renderUsage(rows) {
       [r.cpu_core_hours.toFixed(1), "num"], [gib(r.peak_gpu_mib), "num"]]), "近 7 天沒有紀錄。");
 }
 
+const bytes = (b) => b == null ? "–" : b >= 2 ** 40 ? (b / 2 ** 40).toFixed(2) + " TiB"
+  : b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + " GiB" : (b / 2 ** 20).toFixed(0) + " MiB";
+
+function renderStorage(d) {
+  if (!d || d.error) {
+    setText("storage-note", "尚未量測：主機需要啟用 lab-storage.timer。");
+    document.getElementById("filesystems").replaceChildren();
+    table("members", [], [], "沒有資料。");
+    return;
+  }
+  setText("storage-note", `磁碟每 10 分鐘更新，成員用量每小時更新（磁碟 ${clock(d.time)}，成員 ${clock(d.members_time)}）。`);
+  document.getElementById("filesystems").replaceChildren(...d.filesystems.map((f) => {
+    const card = el("div", { class: "card" }, el("span", { class: "tag" }, f.labels.join("、")));
+    card.append(el("div", { class: "value" }, bytes(f.used), " ", el("small", {}, "/ " + bytes(f.total))));
+    const bar = el("div", { class: "meter" });
+    const ratio = f.used / Math.max(f.used + f.free, 1);
+    bar.append(el("span", { style: `width:${Math.min(100, ratio * 100)}%;background:${ratio > 0.9 ? "var(--accent)" : "var(--surface)"}` }));
+    card.append(bar, el("div", { class: "note" }, `剩餘 ${bytes(f.free)} · ${f.path}`));
+    return card;
+  }));
+  table("members", [["帳號"], ["家目錄", "num"], ["實驗資料", "num"], ["合計", "num"]],
+    d.members.map((m) => [[m.user], [bytes(m.home), "num"], [bytes(m.data), "num"], [bytes((m.home || 0) + (m.data || 0)), "num"]]),
+    "沒有成員帳號。");
+}
+
+let resourcesKey = "";
+function renderResources(items) {
+  // Rebuilt only when the list changes, so links do not flicker every refresh.
+  const key = JSON.stringify(items);
+  if (key === resourcesKey) return;
+  resourcesKey = key;
+  const groups = [...new Set(items.map((i) => i.group))];
+  document.getElementById("resources").replaceChildren(...(items.length ? groups.map((group) =>
+    el("div", {}, el("h3", { class: "subhead" }, group), el("div", { class: "links" }, ...items.filter((i) => i.group === group).map((i) =>
+      el("a", { class: "card link-card", href: i.url, ...(i.url.startsWith("/") ? {} : { target: "_blank", rel: "noopener" }) },
+        el("span", { class: "link-label" }, i.label.replaceAll("/", "/\u200b")), el("span", { class: "note" }, i.note.replaceAll("/", "/\u200b")))))))
+    : [el("div", { class: "empty" }, "尚未設定連結。")]));
+}
+
 function renderEvents(rows) {
   document.getElementById("events").replaceChildren(...(rows.length
     ? rows.map((e) => el("li", {}, el("time", {}, clock(e.ts)), e.message))
@@ -359,38 +365,15 @@ function renderNav() {
   update();
 }
 
-// Theme: follows the system until the button sets light or dark; the choice is
-// remembered per browser when storage is available.
-const media = matchMedia("(prefers-color-scheme: dark)");
-function storedTheme() { try { return localStorage.getItem("lab-status-theme"); } catch { return null; } }
-function applyTheme(theme) {
-  if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme;
-  const dark = theme ? theme === "dark" : media.matches;
-  document.getElementById("theme").textContent = dark ? "淺色" : "深色";
-  document.getElementById("theme").title = dark ? "切換為淺色主題" : "切換為深色主題";
-}
-document.getElementById("theme").addEventListener("click", () => {
-  const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : media.matches;
-  const next = dark ? "light" : "dark";
-  try { localStorage.setItem("lab-status-theme", next); } catch {}
-  applyTheme(next);
-});
-media.addEventListener("change", () => applyTheme(document.documentElement.dataset.theme));
-applyTheme(storedTheme());
-
-async function get(path) {
-  const response = await fetch(path, { cache: "no-store" });
-  if (!response.ok) throw new Error(`${path}: ${response.status}`);
-  return response.json();
-}
 async function refreshStatus() {
   try { renderStatus(await get("/api/status")); setText("error", ""); }
   catch (e) { setText("error", "無法取得即時狀態（" + e.message + "）"); }
 }
 async function refreshSlow() {
   try {
-    const [history, usage, events] = await Promise.all([get(`/api/history?hours=${hours}`), get("/api/usage?days=7"), get("/api/events?limit=100")]);
-    renderHistory(history); renderUsage(usage); renderEvents(events);
+    const [history, usage, events, disks] = await Promise.all([get(`/api/history?hours=${hours}`), get("/api/usage?days=7"),
+      get("/api/events?limit=5"), get("/api/storage")]);
+    renderHistory(history); renderUsage(usage); renderEvents(events.events); renderStorage(disks);
   } catch (e) { setText("error", "無法取得歷史紀錄（" + e.message + "）"); }
 }
 document.getElementById("range").addEventListener("click", (event) => {
