@@ -233,17 +233,29 @@ Anything other than `200` or `30x` means it is blocked. Allow Docker's networks 
 
 ## 7. Lab docs and the knowledge index
 
+The lab docs are a Gitea repository (the Lab Server docs, forked to the `user` account); `/srv/lab-docs` is a clone of it. Only its `docs/` folder is indexed: Markdown guides, plus templates (`.yaml`, `.yml`, `.py`, `.toml`, `Dockerfile`) as whole files. The repository's `README.md` explains its layout and writing rules.
+
 ```shell
 sudo install -d -o user -g user -m 755 /srv/lab-docs /srv/ezra
-# as user: copy the lab docs (.md / .typ) into /srv/lab-docs, then
+# as user:
+git clone http://<LAB_HOST>:3000/user/<repository>.git /srv/lab-docs
+grep EZRA_KNOWLEDGE_PATHS /etc/lab/lab.env  # /srv/lab-docs/docs
 ezra --index                                # writes /srv/ezra/knowledge.json (hybrid)
 ```
+
+To update after a change is pushed to Gitea, as `user`: `cd /srv/lab-docs && git pull && ezra --index`.
 
 `EZRA_KNOWLEDGE_PATHS` and `EZRA_KNOWLEDGE_INDEX` come from `lab.env`, so members need no settings. Members can read the index but not write it; when the docs change, `user` reruns `ezra --index`. Until then, members' Ezra rebuilds a fresh index in memory and still answers correctly. Use `${LAB_HOST}`, `${GITEA_URL}`, `${WANDB_URL}` or `${STATUS_URL}` in the docs instead of literal addresses, and keep passwords out of them; redaction is only a safety net.
 
 ## 8. Members
 
-Each member needs their own Linux account (Lab Server docs, "Create User"). Lease holders, the status page and Ezra's file permissions are all per account, so members sharing `user` are indistinguishable. Nothing else needs to be set up:
+Each member needs their own Linux account (Lab Server docs, "Create User"). Lease holders, the status page and Ezra's file permissions are all per account, so members sharing `user` are indistinguishable. Give each member a data directory, which job containers see as `/lab_data/<name>`:
+
+```shell
+sudo install -d -o <name> -g <name> -m 755 /opt/lab_data/<name>
+```
+
+Files that jobs write there belong to root, because job containers run as root; members can read and delete them but not change them. Nothing else needs to be set up:
 
 ```shell
 ezra                     # in the project directory; /status shows GPU use, /exit quits
@@ -294,7 +306,7 @@ Each line of output is `RUN` when a case starts, then `PASS` or `FAIL` with:
 .venv/bin/python -u evals/retrieval.py
 ```
 
-It asks 14 fixed questions against the lab docs in `EZRA_KNOWLEDGE_PATHS` (read from `lab.env` like Ezra itself) and checks that the expected section is ranked first (hit@1) or in the top three (hit@3), for BM25 alone, dense (embeddinggemma) alone, and the hybrid that Ezra uses. On the laptop, with the current Lab Server docs, the hybrid scores 13/14 (hit@3 14/14), dense 14/14 and BM25 7/14; on the lab machine dense also misses it (13/14). The known miss is the default-shell question (see `design.md`). The cases name sections of the current docs, so update `CASES` whenever the docs are reorganised, and add questions for new sections. If hybrid drops while dense stays high, tune `DENSE_WEIGHT` in `src/ezra/knowledge/retrieval.py` with this script.
+It asks 32 fixed questions against the lab docs in `EZRA_KNOWLEDGE_PATHS` (read from `lab.env` like Ezra itself) and checks that an expected section is ranked first (hit@1) or in the top three (hit@3), for BM25 alone, dense (embeddinggemma) alone, and the hybrid that Ezra uses. A case may accept more than one section when the overview in `server.md` and a detailed guide both answer it. On the laptop, with the Markdown docs tree, the hybrid scores 27/32 (hit@3 31/32), dense 24/32 and BM25 16/32; the known misses are listed in `design.md`. The script exits with 1 when the hybrid misses a case in its top three. The cases name sections of the current docs, so update `CASES` whenever the docs are reorganised, and add questions for new sections. If hybrid drops while dense stays high, tune `DENSE_WEIGHT` in `src/ezra/knowledge/retrieval.py` with this script.
 
 ## When the lab IP changes
 
