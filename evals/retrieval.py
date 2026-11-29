@@ -1,9 +1,10 @@
 # Retrieval evaluation over the lab documentation: uv run python evals/retrieval.py
-# Needs EZRA_KNOWLEDGE_PATHS pointing at the Lab Server docs. Update CASES when they change.
+# Needs EZRA_KNOWLEDGE_PATHS (or lab.env) pointing at the Lab Server docs. Update CASES when they change.
 
 import sys
 from typing import Callable, List, Optional, Tuple
 
+from ezra import labenv
 from ezra.knowledge import KnowledgeBase, default_index_path, knowledge_paths
 from ezra.knowledge.retrieval import combine, tokenize
 from ezra.llm import LLMClient
@@ -35,6 +36,7 @@ METHODS: List[
 
 
 def main() -> int:
+    labenv.apply_defaults()
     if not knowledge_paths():
         print("EZRA_KNOWLEDGE_PATHS is not set.")
         return 1
