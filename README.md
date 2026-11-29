@@ -58,7 +58,7 @@ set -Ux EZRA_KNOWLEDGE_PATHS "$HOME/Documents/typst_playground/server"  # lab do
 | `EZRA_MODEL_VRAM_MIB`     | estimated from the model size  | VRAM the chat model needs when loaded                        |
 | `EZRA_EMBEDDING_VRAM_MIB` | estimated from the model size  | VRAM the embedding model needs when loaded                   |
 
-`EZRA_KNOWLEDGE_PATHS` takes files or directories separated by `:`. `.md` and `.typ` files are split by heading; Typst files without headings (templates, packages, slides) are skipped.
+`EZRA_KNOWLEDGE_PATHS` takes files or directories separated by `:`. `.md` and `.typ` files are split by heading; Typst files without headings (templates, packages, slides) are skipped. Template files (`.yaml`, `.yml`, `.py`, `.toml`, `Dockerfile`) are indexed whole, titled `<folder>/<name>`, so Ezra can quote them.
 
 Check that the backend works (plain reply, streaming, tool call):
 

@@ -7,6 +7,9 @@ from typing import Dict, Iterator, List, Optional, Tuple
 from ezra import labenv
 
 SUFFIXES = {".typ", ".md"}
+# Templates have no headings: each file is one section, titled by its folder and name.
+TEMPLATE_SUFFIXES = {".yaml", ".yml", ".py", ".toml"}
+TEMPLATE_NAMES = {"Dockerfile"}
 MAX_CHUNK_CHARS = 1200
 HEADINGS = {
     ".typ": re.compile(r"^(=+)\s+(.+)$"),
@@ -16,7 +19,8 @@ HEADINGS = {
 TYPST_DIRECTIVE = re.compile(r"^\s*#(import|let|set|show|pagebreak|h|v)\b")
 SECRET = re.compile(
     r"(密碼|口令|password|passwd|pwd|token|secret|api[ _-]?key)"
-    r"(\s*[:：=]\s*)([*`'\"]*)([^\s*`'\"，,。；;]+)",
+    # A value starting with $ is a reference such as ${{ secrets.X }}, not a secret.
+    r"(\s*[:：=]\s*)([*`'\"]*)(?!\$)([^\s*`'\"，,。；;]+)",
     re.IGNORECASE,
 )
 
@@ -34,16 +38,24 @@ def knowledge_paths() -> List[Path]:
     return [Path(p).expanduser().resolve() for p in value.split(os.pathsep) if p]
 
 
+def is_template(path: Path) -> bool:
+    return path.suffix in TEMPLATE_SUFFIXES or path.name in TEMPLATE_NAMES
+
+
+def is_document(path: Path) -> bool:
+    return path.suffix in SUFFIXES or is_template(path)
+
+
 def iter_documents(paths: List[Path]) -> Iterator[Path]:
     for path in paths:
-        if path.is_file() and path.suffix in SUFFIXES:
+        if path.is_file() and is_document(path):
             yield path
         elif path.is_dir():
             for file in sorted(path.rglob("*")):
                 hidden = any(
                     part.startswith(".") for part in file.relative_to(path).parts
                 )
-                if file.is_file() and file.suffix in SUFFIXES and not hidden:
+                if file.is_file() and is_document(file) and not hidden:
                     yield file
 
 
@@ -54,6 +66,8 @@ def redact(text: str) -> str:
 
 def parse_sections(path: Path, text: str) -> List[Tuple[List[str], str]]:
     """Split a document into (heading path, body) pairs."""
+    if is_template(path):
+        return [([], text.strip())]
     heading = HEADINGS[path.suffix]
     typst = path.suffix == ".typ"
     sections: List[Tuple[List[str], List[str]]] = []
@@ -114,7 +128,8 @@ def load_chunks(
         for titles, body in sections:
             if not body:
                 continue
-            title = " > ".join([path.name, *titles])
+            name = f"{path.parent.name}/{path.name}" if is_template(path) else path.name
+            title = " > ".join([name, *titles])
             pieces = split_text(body)
             for i, piece in enumerate(pieces, 1):
                 suffix = f" ({i}/{len(pieces)})" if len(pieces) > 1 else ""
