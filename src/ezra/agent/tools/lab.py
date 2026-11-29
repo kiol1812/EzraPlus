@@ -41,9 +41,17 @@ def gpu_line(
     return line + "。"
 
 
+def span(start: float, end: float) -> str:
+    layout = "%m/%d %H:%M"
+    return (
+        f"{time.strftime(layout, time.localtime(start))}–"
+        f"{time.strftime(layout, time.localtime(end))}"
+    )
+
+
 def format_status(data: dict) -> List[str]:
     """Summary of a lab-status /api/status response, for the user and the model."""
-    lines = []
+    lines = [f"公告：{item['text']}" for item in data.get("announcements", [])]
     gpu, host = data.get("gpu"), data["host"]
     models = data.get("ollama_models", {})
     if gpu:
@@ -85,6 +93,17 @@ def format_status(data: dict) -> List[str]:
                 f"- 未登記的高負載程序：{p['user']} 的 {p['command'][:80]}（PID {p['pid']}），"
                 f"CPU {p['cpu_percent']:.0f}%、記憶體 {gib(p['rss_mib'])}"
             )
+    booked = data.get("reservations", [])
+    if booked:
+        lines.append("GPU 預約（未來 7 天，只是登記，不會阻擋其他實驗）：")
+    now = time.time()
+    for item in booked:
+        current = "，進行中" if item["start"] <= now else ""
+        note = f"，{item['note']}" if item.get("note") else ""
+        lines.append(
+            f"- {item['name']}：{gib(item['vram_mib'])}，"
+            f"{span(item['start'], item['end'])}{current}{note}"
+        )
     if models:
         lines.append(
             "Ollama 已載入（Ezra 的模型）："
@@ -140,7 +159,8 @@ def make_status_tool(status_url: Optional[str]) -> Tool:
             "Current resource use on the lab machine: GPU memory, how much a new "
             "experiment can get, leases (who reserved how much for which job), processes "
             "using the GPU without a lease, heavy CPU or RAM users, Ezra's own loaded "
-            "model, and the link to the resource status page."
+            "model, GPU reservations for the next 7 days, announcements from the "
+            "administrator, and the link to the resource status page."
         ),
         parameters={"type": "object", "properties": {}},
         func=lambda: status_report(status_url),

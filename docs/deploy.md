@@ -173,6 +173,23 @@ echo 'import time; time.sleep(60)' > /tmp/sleep.py && GPU=2G python /tmp/sleep.p
 
 The lease appears under "GPU 保留" with you as the holder, and the events list records its start and end.
 
+**Announcements and GPU reservations.** Announcements live in `/etc/lab/announcements.json`, so only root can change them; the page shows the current ones at the top, and Ezra's `gpu_status` and `/status` repeat them:
+
+```shell
+sudo /opt/ezra/.venv/bin/lab-status announce "週六 9:00 至 12:00 停機維護" --until "2026-12-06 12:00" --level warn
+sudo /opt/ezra/.venv/bin/lab-status announce --list
+sudo /opt/ezra/.venv/bin/lab-status announce --remove 1     # or --clear
+```
+
+Members book GPU time on the page (up to 7 days per slot, at most 30 days ahead; overlapping bookings may not add up to more than the GPU). Bookings are a courtesy and never block a lease. Only the browser that made a booking can cancel it; an administrator can remove any, running as `labstatus` so the database stays owned by the service:
+
+```shell
+sudo -u labstatus /opt/ezra/.venv/bin/lab-status reservations             # list
+sudo -u labstatus /opt/ezra/.venv/bin/lab-status reservations --remove 3
+```
+
+The service writes the current and imminent bookings to `/run/gpu-leases/.reservations`, where `gpu-lease` (also inside job containers) reads them and prints a reminder when someone takes a lease during another person's booking. After updating, reinstall the host copy: `sudo install -m 755 src/ezra/gpu/gpu_lease.py /usr/local/bin/gpu-lease`.
+
 **Disk space.** Members' home directories are private and the service runs with `ProtectHome=yes`, so a root timer measures disk space and the page only reads the result (`/var/lib/labstatus/storage.json`): filesystems every 10 minutes, each member's home and `/opt/lab_data/<name>` with `du` at most once an hour, at idle priority.
 
 ```shell

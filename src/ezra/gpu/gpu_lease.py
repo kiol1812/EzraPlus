@@ -27,6 +27,8 @@ from typing import Dict, Iterator, List, Optional, Tuple
 VERSION = 2
 DEFAULT_LEASE_DIR = "/run/gpu-leases"
 ADMISSION_LOCK = ".admission.lock"
+# Written by lab-status; deliberately not *.json, so it is never read as a lease.
+RESERVATIONS = ".reservations"
 DEFAULT_WAIT = 120
 POLL_SECONDS = 2
 # EX_TEMPFAIL: the GPU is busy now, try again later.
@@ -220,6 +222,30 @@ def origin() -> Tuple[str, str, str]:
     return getpass.getuser(), os.getenv("GPU_LEASE_SOURCE", "shell"), ""
 
 
+def reservations(owner: Optional[str] = None) -> List[dict]:
+    """Current or imminent GPU reservations (see lab-status), excluding owner's own."""
+    try:
+        items = json.loads((lease_dir() / RESERVATIONS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    now = time.time()
+    return [
+        item
+        for item in items
+        if isinstance(item, dict)
+        and item.get("end", 0) > now
+        and (owner is None or str(item.get("name", "")).lower() != owner.lower())
+    ]
+
+
+def describe_reservation(item: dict) -> str:
+    span = "-".join(
+        time.strftime("%H:%M", time.localtime(item[k])) for k in ("start", "end")
+    )
+    note = f", {item['note']}" if item.get("note") else ""
+    return f"{item['name']} ({item['vram_mib'] / 1024:.0f} GiB, {span}{note})"
+
+
 @contextmanager
 def admission_lock(directory: Path) -> Iterator[None]:
     """Serialise check-then-write so two writers cannot claim the same memory."""
@@ -325,6 +351,14 @@ def run(vram: Optional[str], wait: float, command: List[str]) -> int:
         print(f"gpu-lease: cannot write a lease in {lease_dir()}: {e}", file=sys.stderr)
         return 1
 
+    # Reservations are a courtesy, not enforced: remind, then carry on.
+    for item in reservations(origin()[0]):
+        print(
+            f"gpu-lease: note: the GPU is reserved by {describe_reservation(item)}; "
+            "please make sure you do not get in their way.",
+            file=sys.stderr,
+        )
+
     try:
         if not wait_for_space(need, wait):
             free = (gpu_memory() or memory).free_mib
@@ -379,6 +413,11 @@ def status() -> int:
         print(f"  {lease.describe()}")
     if not leases:
         print("  none")
+    booked = reservations()
+    if booked:
+        print("Reservations (now or within the hour)")
+        for item in booked:
+            print(f"  {describe_reservation(item)}")
     return 0
 
 

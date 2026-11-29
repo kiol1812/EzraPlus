@@ -20,6 +20,7 @@
     </div>
     <div class="meta"><span id="updated">載入中…</span><span id="links"></span><button class="theme" id="theme" type="button"></button><div id="error"></div></div>
   </header>
+  <div id="announcements"></div>
 
   <div class="stats" id="overview">
     <div class="card"><span class="tag">GPU 記憶體</span>
@@ -41,28 +42,49 @@
     <div class="table-wrap" id="leases"></div>
   </section>
 
+  <section id="reservations-section">
+    <div class="kicker">02 · Reservations</div>
+    <div class="title"><h2>GPU 預約</h2></div>
+    <p class="note">預先登記之後要使用 GPU 的時段與用量，讓其他人知道並避開。預約只是登記，不會阻擋其他實驗；時段內有人取得 lease 時，<code>gpu-lease</code> 會提醒對方。實際執行時仍要透過 Gitea Actions 或 <code>GPU=</code> 取得 lease。</p>
+    <svg id="timeline" class="timeline"></svg>
+    <div class="table-wrap" id="reservations"></div>
+    <h3 class="subhead">新增預約</h3>
+    <form class="form" id="reserve">
+      <div class="row">
+        <label>名字（請填 Linux 或 Gitea 帳號）<input name="name" maxlength="40" required></label>
+        <label>顯示記憶體（GiB）<input name="vram_gib" type="number" min="1" max="32" step="1" value="8" required></label>
+      </div>
+      <div class="row">
+        <label>開始<input name="start" type="datetime-local" required></label>
+        <label>結束<input name="end" type="datetime-local" required></label>
+      </div>
+      <label>備註（選填）<input name="note" maxlength="200"></label>
+      <div class="submit"><button type="submit">預約</button><span class="note" id="reserve-result"></span></div>
+    </form>
+  </section>
+
   <section id="actions-section">
-    <div class="kicker">02 · Actions Queue</div>
+    <div class="kicker">03 · Actions Queue</div>
     <div class="title"><h2>Gitea Actions 佇列</h2></div>
     <p class="note" id="actions-note">runner 一次執行一個 job，其他的依序排隊。</p>
     <div class="table-wrap" id="actions"></div>
   </section>
 
   <section id="gpu-section">
-    <div class="kicker">03 · GPU Processes</div>
+    <div class="kicker">04 · GPU Processes</div>
     <div class="title"><h2>使用 GPU 的程序</h2></div>
     <div class="table-wrap" id="gpu-procs"></div>
   </section>
 
   <section id="heavy-section">
-    <div class="kicker">04 · Heavy Processes</div>
+    <div class="kicker">05 · Heavy Processes</div>
     <div class="title"><h2>高負載程序</h2></div>
     <p class="note">CPU 接近 1 核以上，或記憶體 4 GiB 以上；沒有 lease 的程序標為「未登記」，保留量記為未知。</p>
     <div class="table-wrap" id="heavy"></div>
   </section>
 
   <section id="history-section">
-    <div class="kicker">05 · History</div>
+    <div class="kicker">06 · History</div>
     <div class="chart-head">
       <div class="title"><h2>歷史紀錄</h2></div>
       <div class="range" id="range"><button data-h="6">6 小時</button><button data-h="24" class="on">24 小時</button><button data-h="168">7 天</button></div>
@@ -75,7 +97,7 @@
   </section>
 
   <section id="storage-section">
-    <div class="kicker">06 · Storage</div>
+    <div class="kicker">07 · Storage</div>
     <div class="title"><h2>儲存空間</h2></div>
     <p class="note" id="storage-note"></p>
     <div class="stats" id="filesystems"></div>
@@ -85,12 +107,12 @@
 
   <div class="split">
     <section id="usage-section">
-      <div class="kicker">07 · Usage</div>
+      <div class="kicker">08 · Usage</div>
       <div class="title"><h2>近 7 天使用量</h2></div>
       <div class="table-wrap" id="usage"></div>
     </section>
     <section id="events-section">
-      <div class="kicker">08 · Events</div>
+      <div class="kicker">09 · Events</div>
       <div class="title"><h2>事件紀錄</h2></div>
       <ul class="events" id="events"></ul>
       <p class="more"><a href="/events">查看全部事件紀錄（近一週與封存）</a></p>
@@ -98,7 +120,7 @@
   </div>
 
   <section id="feedback-section">
-    <div class="kicker">09 · Feedback</div>
+    <div class="kicker">10 · Feedback</div>
     <div class="title"><h2>意見箱</h2></div>
     <p class="note">對實驗室環境、文件或這個頁面的建議與問題回報。送出後會在 Gitea 開成 issue，管理員會在那裡回覆；名字可以不填。</p>
     <form class="form" id="feedback" hidden>
@@ -114,7 +136,7 @@
   </section>
 
   <section id="links-section">
-    <div class="kicker">10 · Links</div>
+    <div class="kicker">11 · Links</div>
     <div class="title"><h2>相關連結</h2></div>
     <div id="resources"></div>
   </section>
@@ -134,10 +156,10 @@
 <script src="/static/common.js"></script>
 <script>
 const KIND = { registered: "已登記", unknown: "未登記", ollama: "Ollama" };
-const SECTIONS = [["overview", "", "總覽"], ["leases-section", "01", "保留"], ["actions-section", "02", "佇列"],
-  ["gpu-section", "03", "GPU"], ["heavy-section", "04", "負載"], ["history-section", "05", "歷史"],
-  ["storage-section", "06", "儲存"], ["usage-section", "07", "使用量"], ["events-section", "08", "事件"],
-  ["feedback-section", "09", "意見箱"], ["links-section", "10", "連結"],
+const SECTIONS = [["overview", "", "總覽"], ["leases-section", "01", "保留"], ["reservations-section", "02", "預約"],
+  ["actions-section", "03", "佇列"], ["gpu-section", "04", "GPU"], ["heavy-section", "05", "負載"],
+  ["history-section", "06", "歷史"], ["storage-section", "07", "儲存"], ["usage-section", "08", "使用量"],
+  ["events-section", "09", "事件"], ["feedback-section", "10", "意見箱"], ["links-section", "11", "連結"],
   ["help-section", "", "使用說明"]];
 let hours = 24, pageVersion = null;
 
@@ -170,7 +192,7 @@ function table(id, headers, rows, emptyText) {
 
 function renderStatus(s) {
   // A new page version reloads the page, but not while feedback is being written.
-  if (pageVersion && s.page_version && s.page_version !== pageVersion && !feedbackDirty()) location.reload();
+  if (pageVersion && s.page_version && s.page_version !== pageVersion && !feedbackDirty() && !reserveTouched) location.reload();
   pageVersion = s.page_version;
   setText("updated", "更新於 " + new Date(s.time * 1000).toLocaleTimeString("zh-TW", { hour12: false }));
   const names = { gitea: "Gitea", wandb: "W&B" };
@@ -207,9 +229,115 @@ function renderStatus(s) {
   table("gpu-procs", headers, s.gpu_processes.map(row), "沒有程序在使用 GPU。");
   table("heavy", headers, s.heavy_processes.map(row), "沒有高負載程序。");
   renderActions(s.actions);
+  renderAnnouncements(s.announcements);
   document.getElementById("feedback").hidden = !s.feedback_enabled;
   document.getElementById("feedback-off").hidden = !!s.feedback_enabled;
 }
+
+let announcementsKey = "";
+function renderAnnouncements(items) {
+  const key = JSON.stringify(items || []);
+  if (key === announcementsKey) return;
+  announcementsKey = key;
+  document.getElementById("announcements").replaceChildren(...(items || []).map((a) =>
+    el("div", { class: "banner " + (a.level === "warn" ? "warn-banner" : "") }, el("strong", {}, "公告"), a.text,
+      a.end ? el("span", { class: "note" }, `（至 ${clock(a.end)}）`) : "")));
+}
+
+// Reservations: cancel tokens are kept by the browser that made them.
+const OWN_KEY = "lab-status-reservations";
+function ownTokens() { try { return JSON.parse(localStorage.getItem(OWN_KEY)) || {}; } catch { return {}; } }
+function saveTokens(tokens) { try { localStorage.setItem(OWN_KEY, JSON.stringify(tokens)); } catch {} }
+const hourMs = 3600 * 1000;
+const localInput = (ms) => { const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
+
+function renderTimeline(rows) {
+  const svg = document.getElementById("timeline"), ns = "http://www.w3.org/2000/svg", W = 1000, L = 4, R = 4;
+  const day0 = new Date(); day0.setHours(0, 0, 0, 0);
+  const t0 = day0.getTime() / 1000, t1 = t0 + 7 * 86400, now = Date.now() / 1000;
+  const items = rows.filter((r) => r.end > t0 && r.start < t1).sort((a, b) => a.start - b.start);
+  // Greedy lanes, so overlapping reservations stack instead of hiding each other.
+  const lanes = [];
+  for (const r of items) {
+    let lane = lanes.findIndex((end) => end <= r.start);
+    if (lane < 0) { lane = lanes.length; lanes.push(0); }
+    lanes[lane] = r.end; r.lane = lane;
+  }
+  const H = 26 + Math.max(lanes.length, 1) * 24;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.style.height = H + "px";
+  const x = (t) => L + (Math.min(Math.max(t, t0), t1) - t0) / (t1 - t0) * (W - L - R);
+  const make = (tag, attrs, text) => { const n = document.createElementNS(ns, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (text) n.textContent = text; return n; };
+  const parts = [];
+  for (let d = 0; d <= 7; d++) {
+    const t = t0 + d * 86400;
+    parts.push(make("line", { x1: x(t), x2: x(t), y1: 0, y2: H, stroke: "var(--line)" }));
+    if (d < 7) parts.push(make("text", { x: x(t) + 4, y: 13 }, new Date(t * 1000).toLocaleDateString("zh-TW", { month: "2-digit", day: "2-digit", weekday: "short" })));
+  }
+  for (const r of items) {
+    const y = 22 + r.lane * 24, x0 = x(r.start), x1 = x(r.end);
+    const bar = make("rect", { x: x0, y, width: Math.max(x1 - x0, 3), height: 19, rx: 3, fill: r.start <= now ? "var(--accent)" : "var(--primary)", opacity: 0.85 });
+    bar.append(make("title", {}, `${r.name}：${gib(r.vram_mib)}，${clock(r.start)}–${clock(r.end)}${r.note ? "，" + r.note : ""}`));
+    // The label goes inside a wide enough bar, otherwise just after it.
+    const label = `${r.name} ${gib(r.vram_mib)}`, inside = x1 - x0 > label.length * 7.5 + 10;
+    parts.push(bar, make("text", { x: inside ? x0 + 5 : x1 + 5, y: y + 14, class: inside ? "bar-label" : "bar-label outside" }, label));
+  }
+  parts.push(make("line", { x1: x(now), x2: x(now), y1: 16, y2: H, stroke: "var(--accent)", "stroke-width": 2, "stroke-dasharray": "4 3" }));
+  svg.replaceChildren(...parts);
+}
+
+function renderReservations(data) {
+  const rows = data.reservations || [], tokens = ownTokens(), now = Date.now() / 1000;
+  // Forget tokens of reservations that no longer exist.
+  const ids = new Set(rows.map((r) => String(r.id)));
+  saveTokens(Object.fromEntries(Object.entries(tokens).filter(([id]) => ids.has(id))));
+  document.querySelector('#reserve [name="vram_gib"]').max = Math.round((data.total_mib || 32768) / 1024);
+  renderTimeline(rows);
+  table("reservations", [["狀態"], ["名字"], ["用量", "num"], ["開始"], ["結束"], ["備註"], [""]],
+    rows.map((r) => [[el("span", { class: "kind " + (r.start <= now ? "unknown" : "registered") }, r.start <= now ? "進行中" : "即將開始")],
+      [r.name], [gib(r.vram_mib), "num"], [clock(r.start), "nowrap"], [clock(r.end), "nowrap"], [r.note],
+      [tokens[r.id] ? el("button", { class: "link-button", type: "button", "data-cancel": r.id }, "取消") : ""]]),
+    "目前沒有預約。");
+}
+async function refreshReservations() {
+  try { renderReservations(await get("/api/reservations")); } catch (e) { setText("error", "無法取得預約（" + e.message + "）"); }
+}
+
+const reserveForm = document.getElementById("reserve");
+let reserveTouched = false;
+function resetReserveTimes() {
+  const start = Math.ceil(Date.now() / hourMs) * hourMs;
+  reserveForm.elements.start.value = localInput(start);
+  reserveForm.elements.end.value = localInput(start + 3 * hourMs);
+}
+try { reserveForm.elements.name.value = localStorage.getItem("lab-status-name") || ""; } catch {}
+resetReserveTimes();
+reserveForm.addEventListener("input", () => { reserveTouched = true; });
+reserveForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const f = reserveForm.elements, result = document.getElementById("reserve-result"), button = reserveForm.querySelector("button");
+  button.disabled = true; result.textContent = "送出中…"; result.classList.remove("warn");
+  try {
+    const response = await fetch("/api/reservations", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: f.name.value, note: f.note.value, vram_gib: Number(f.vram_gib.value),
+        start: new Date(f.start.value).getTime() / 1000, end: new Date(f.end.value).getTime() / 1000 }) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || response.status);
+    saveTokens({ ...ownTokens(), [data.id]: data.token });
+    try { localStorage.setItem("lab-status-name", f.name.value); } catch {}
+    f.note.value = ""; resetReserveTimes(); reserveTouched = false;
+    result.textContent = "已預約。只有這個瀏覽器可以取消。";
+    refreshReservations();
+  } catch (e) { result.textContent = "預約失敗：" + e.message; result.classList.add("warn"); }
+  finally { button.disabled = false; }
+});
+document.getElementById("reservations").addEventListener("click", async (event) => {
+  const id = event.target.dataset && event.target.dataset.cancel;
+  if (!id || !confirm("確定要取消這筆預約嗎？")) return;
+  const response = await fetch(`/api/reservations/${id}`, { method: "DELETE", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token: ownTokens()[id] }) });
+  if (!response.ok) { const data = await response.json().catch(() => ({})); setText("error", "取消失敗：" + (data.error || response.status)); }
+  refreshReservations();
+});
 
 function renderActions(a) {
   if (!a || !a.enabled) {
@@ -383,7 +511,8 @@ document.getElementById("range").addEventListener("click", (event) => {
   for (const b of document.querySelectorAll("#range button")) b.classList.toggle("on", b === button);
   refreshSlow();
 });
-renderNav(); refreshStatus(); refreshSlow();
+renderNav(); refreshStatus(); refreshSlow(); refreshReservations();
+setInterval(refreshReservations, 30000);
 setInterval(refreshStatus, 5000); setInterval(refreshSlow, 30000);
 </script>
 </body>

@@ -5,6 +5,7 @@ from typing import Dict, Optional, Set, Tuple
 
 from ezra.gpu.gpu_lease import admission_lock, lease_dir, ollama_unload, remove_stale
 
+from . import reservations
 from .collector import Collector, Process, Snapshot
 from .store import Store
 
@@ -13,6 +14,7 @@ SAMPLE_SECONDS = 30
 # A new CUDA context holds almost nothing at first; report it once it allocates.
 REPORT_GPU_MIB = 64
 PRUNE_SECONDS = 86400
+EXPORT_SECONDS = 30
 
 
 def short(command: str, limit: int = 80) -> str:
@@ -47,6 +49,7 @@ class Monitor:
         self.last_sample = 0.0
         # Archive and prune on the first tick, then daily.
         self.last_prune = -float(PRUNE_SECONDS)
+        self.last_export = -float(EXPORT_SECONDS)
         self.stop = threading.Event()
 
     def run(self) -> None:
@@ -67,10 +70,20 @@ class Monitor:
             interval = self.sample_seconds if self.last_sample else 0.0
             self.store.add_sample(snapshot, interval)
             self.last_sample = now
+        if now - self.last_export >= EXPORT_SECONDS:
+            self.export_reservations()
+            self.last_export = now
         if now - self.last_prune >= PRUNE_SECONDS:
             self.store.archive()
             self.store.prune()
             self.last_prune = now
+
+    def export_reservations(self) -> None:
+        """Keep the reservations file in the lease directory current for gpu-lease."""
+        try:
+            reservations.export(self.store.reservations())
+        except OSError:
+            pass
 
     def maintain(self, snapshot: Snapshot) -> None:
         if snapshot.stale_leases:

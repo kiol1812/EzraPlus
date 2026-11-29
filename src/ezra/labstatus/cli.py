@@ -4,13 +4,14 @@ import os
 import signal
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import List, Optional
 
 from ezra import labenv
 from ezra.gpu.gpu_lease import ollama_root
 
-from . import storage
+from . import announcements, reservations, storage
 from .collector import Collector
 from .feedback import GiteaWorker
 from .gitea import Gitea, GiteaError, read_token
@@ -21,11 +22,19 @@ from .store import Store
 DEFAULT_PORT = 8090
 
 
+SERVICE_DB = Path("/var/lib/labstatus/history.db")
+
+
 def default_db() -> Path:
-    # systemd sets STATE_DIRECTORY from StateDirectory=; fall back for development.
+    # systemd sets STATE_DIRECTORY from StateDirectory=; an administrator running
+    # `sudo -u labstatus lab-status ...` uses the service's database; fall back for
+    # development.
     state = os.getenv("STATE_DIRECTORY")
-    base = Path(state) if state else Path.home() / ".local" / "state" / "labstatus"
-    return base / "history.db"
+    if state:
+        return Path(state) / "history.db"
+    if SERVICE_DB.exists():
+        return SERVICE_DB
+    return Path.home() / ".local" / "state" / "labstatus" / "history.db"
 
 
 def main() -> None:
@@ -46,6 +55,27 @@ def main() -> None:
         help="How often to write history samples. Default 30.",
     )
     sub.add_parser("snapshot", help="Print one snapshot as JSON and exit.")
+    announce = sub.add_parser(
+        "announce",
+        help="Add, list or remove announcements on the page (writes /etc/lab, needs root).",
+    )
+    announce.add_argument("text", nargs="?", help="Announcement text.")
+    announce.add_argument(
+        "--start", help='Show from this local time, "YYYY-MM-DD HH:MM".'
+    )
+    announce.add_argument(
+        "--until", help='Hide after this local time, "YYYY-MM-DD HH:MM".'
+    )
+    announce.add_argument("--level", choices=announcements.LEVELS, default="info")
+    announce.add_argument("--list", action="store_true", help="List announcements.")
+    announce.add_argument("--remove", type=int, metavar="ID", help="Remove one.")
+    announce.add_argument("--clear", action="store_true", help="Remove all.")
+    booking = sub.add_parser(
+        "reservations",
+        help="List or remove GPU reservations (run as labstatus: sudo -u labstatus ...).",
+    )
+    booking.add_argument("--remove", type=int, metavar="ID", help="Remove one.")
+    booking.add_argument("--db", type=Path, default=None, help="SQLite history file.")
     sub.add_parser(
         "gitea-check",
         help="Check the Gitea token, the Actions queue and the feedback repository.",
@@ -65,6 +95,10 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    if args.action == "announce":
+        sys.exit(manage_announcements(args))
+    if args.action == "reservations":
+        sys.exit(manage_reservations(args))
     if args.action == "storage-scan":
         result = storage.scan(args.file, args.du_seconds)
         print(
@@ -133,6 +167,73 @@ def describe(path: str, repo: str) -> str:
             rest = path.split(marker, 1)[1].split("/", 1)
             return f"{repo} · {rest[1]}" if len(rest) > 1 else repo
     return repo
+
+
+def stamp(timestamp: Optional[float]) -> str:
+    return (
+        "-"
+        if timestamp is None
+        else time.strftime("%Y-%m-%d %H:%M", time.localtime(timestamp))
+    )
+
+
+def manage_announcements(args) -> int:
+    try:
+        if args.list or not (args.text or args.remove or args.clear):
+            items = announcements.load()
+            if not items:
+                print("No announcements.")
+            for item in items:
+                state = "shown" if announcements.active([item]) else "hidden"
+                print(
+                    f"#{item['id']} [{item['level']}, {state}] {stamp(item['start'])} to "
+                    f"{stamp(item.get('end'))}: {item['text']}"
+                )
+            return 0
+        if args.clear or args.remove:
+            removed = announcements.remove(None if args.clear else args.remove)
+            print(f"Removed {removed}.")
+            return 0 if removed else 1
+        start = announcements.parse_time(args.start) if args.start else None
+        end = announcements.parse_time(args.until) if args.until else None
+        item = announcements.add(args.text, start, end, args.level)
+        print(f"Added #{item['id']}, shown until {stamp(item['end'])}.")
+        return 0
+    except PermissionError:
+        print(f"Cannot write {announcements.announcements_file()}: run with sudo.")
+        return 1
+    except OSError as e:
+        print(f"Cannot write {announcements.announcements_file()}: {e.strerror}.")
+        return 1
+    except ValueError as e:
+        print(e)
+        return 1
+
+
+def manage_reservations(args) -> int:
+    store = Store(args.db or default_db())
+    if args.remove:
+        row = store.reservation(args.remove)
+        if row is None or not store.delete_reservation(args.remove):
+            print(f"No reservation #{args.remove}.")
+            return 1
+        store.add_event("reservation", f"管理員刪除了 {row['name']} 的 GPU 預約")
+        try:
+            reservations.export(store.reservations())
+        except OSError:
+            pass
+        print(f"Removed #{args.remove} ({row['name']}).")
+        return 0
+    rows = store.reservations()
+    if not rows:
+        print("No current or upcoming reservations.")
+    for row in rows:
+        note = f" ({row['note']})" if row["note"] else ""
+        print(
+            f"#{row['id']} {row['name']}: {row['vram_mib'] / 1024:.0f} GiB, "
+            f"{stamp(row['start'])} to {stamp(row['end'])}{note}"
+        )
+    return 0
 
 
 def parse_links(

@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS events_archive (
     id INTEGER PRIMARY KEY, ts REAL, kind TEXT, message TEXT
 );
 CREATE INDEX IF NOT EXISTS events_archive_ts ON events_archive (ts);
+CREATE TABLE IF NOT EXISTS reservations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, name TEXT, note TEXT,
+    vram_mib INTEGER, start REAL, "end" REAL, token_hash TEXT
+);
+CREATE INDEX IF NOT EXISTS reservations_end ON reservations ("end");
 CREATE TABLE IF NOT EXISTS feedback (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, category TEXT, title TEXT,
     body TEXT, name TEXT, issue_url TEXT DEFAULT '', error TEXT DEFAULT ''
@@ -204,8 +209,49 @@ class Store:
                 (issue_url, error, feedback_id),
             )
 
+    def add_reservation(self, item: Dict, token_hash: str) -> int:
+        with self.lock, self.db:
+            cursor = self.db.execute(
+                'INSERT INTO reservations (created, name, note, vram_mib, start, "end", '
+                "token_hash) VALUES (?,?,?,?,?,?,?)",
+                (
+                    time.time(),
+                    item["name"],
+                    item["note"],
+                    item["vram_mib"],
+                    item["start"],
+                    item["end"],
+                    token_hash,
+                ),
+            )
+        return int(cursor.lastrowid)
+
+    def reservations(self, since: Optional[float] = None) -> List[dict]:
+        """Reservations that end after `since` (default now), earliest first."""
+        with self.lock:
+            rows = self.db.execute(
+                'SELECT * FROM reservations WHERE "end" > ? ORDER BY start',
+                (time.time() if since is None else since,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def reservation(self, reservation_id: int) -> Optional[dict]:
+        with self.lock:
+            row = self.db.execute(
+                "SELECT * FROM reservations WHERE id = ?", (reservation_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def delete_reservation(self, reservation_id: int) -> bool:
+        with self.lock, self.db:
+            cursor = self.db.execute(
+                "DELETE FROM reservations WHERE id = ?", (reservation_id,)
+            )
+        return cursor.rowcount > 0
+
     def prune(self, days: float = RETENTION_DAYS) -> None:
         cutoff = time.time() - days * 86400
         with self.lock, self.db:
             for table in ("samples", "process_samples", "events", "events_archive"):
                 self.db.execute(f"DELETE FROM {table} WHERE ts < ?", (cutoff,))
+            self.db.execute('DELETE FROM reservations WHERE "end" < ?', (cutoff,))
