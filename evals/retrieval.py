@@ -18,11 +18,13 @@ CASES = [
     ("how do I add a new account", "Create User"),
     ("怎麼讓新帳號可以用 sudo", "Create User"),
     ("what is the default shell for new users", "Create User"),
-    ("跑實驗前會檢查 GPU 資源嗎", "Usage > Safe Python"),
-    ("can I run python directly in the terminal", "Usage > Safe Python"),
+    ("跑實驗前會檢查 GPU 資源嗎", "Usage > GPU 資源管理"),
+    ("what happens if I run python without setting GPU=", "Usage > GPU 資源管理"),
     ("Gitea 是做什麼用的", "Usage > Gitea"),
-    ("W&B API key 要設定在哪", "Workshops > Gitea Action (1/2)"),
-    ("workflow_dispatch 要怎麼新增參數", "Workshops > Gitea Action (1/2)"),
+    ("哪裡可以看到誰在用 GPU 和過去的使用紀錄", "Usage > 資源狀態頁面"),
+    ("how do I use Ezra in my project", "Usage > Ezra（實驗室助理）"),
+    ("W&B API key 要設定在哪", "Workshops > Gitea Action (1/3)"),
+    ("workflow_dispatch 要怎麼新增參數", "Workshops > Gitea Action (2/3)"),
 ]
 
 
