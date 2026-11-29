@@ -2,6 +2,8 @@
 
 Step-by-step setup of Ezra and the lab resource management on the lab machine (Arch Linux, RTX 5090, Gitea and W&B in Docker). Run each step, then check its result before moving on. Commands that need root use `sudo`; `user` is the lab's shared admin account, not "any user".
 
+The commands work in both bash and fish (the lab accounts default to fish). Paths such as `deploy/...` are relative to `/opt/ezra`, so run them from there. Over SSH, run the long steps (`uv sync`, model downloads) inside `tmux`.
+
 Design background is in [`design.md`](design.md), and the lease contract is in [`gpu-lease.md`](gpu-lease.md).
 
 ## Overview
@@ -25,6 +27,7 @@ Order: 1 install Ezra, 2 settings, 3 Ollama, 4 leases and wrappers, 5 status pag
 `.python-version` pins Python 3.11, which Arch does not ship, so uv downloads it. By default it would land in root's home, which other users cannot read, so put it under `/opt`:
 
 ```shell
+# First push every commit from the development laptop: the lab clones from the remote.
 sudo pacman -S --needed git uv
 sudo git clone https://github.com/kiol1812/EzraPlus.git /opt/ezra   # or the SSH URL if the repo is private
 cd /opt/ezra
@@ -60,7 +63,7 @@ sudo pacman -S ollama-cuda
 sudo systemctl edit ollama
 ```
 
-In the override, add:
+The editor shows the original unit at the bottom, commented out, for reference only. Write the override in the empty area between the two `###` lines at the top; only that part is saved, to `/etc/systemd/system/ollama.service.d/override.conf`:
 
 ```ini
 [Service]
@@ -71,7 +74,8 @@ Environment="OLLAMA_NUM_PARALLEL=2"
 `OLLAMA_HOST` stays at its default, `127.0.0.1:11434`; nothing outside the machine, and no container, needs to reach Ollama.
 
 ```shell
-sudo systemctl enable --now ollama
+systemctl show ollama -p Environment          # must list OLLAMA_KEEP_ALIVE=10m OLLAMA_NUM_PARALLEL=2
+sudo systemctl enable --now ollama            # or restart, if it was already running
 ollama pull hf.co/unsloth/gemma-4-12b-it-GGUF:Q8_0
 ollama create ezra -f /opt/ezra/deploy/ollama/Modelfile.lab
 ollama pull embeddinggemma
@@ -80,27 +84,36 @@ ollama pull embeddinggemma
 
 The smoke test must print a reply, a streamed count and a `get_weather` tool call.
 
-**Measure the VRAM the models really take.** The GPU checks otherwise estimate it from the file size. With the GPU otherwise idle:
+**Measure the VRAM the models really take.** The GPU checks otherwise estimate it from the file size. With the GPU otherwise idle, compare the used memory before and after loading each model:
 
 ```shell
-ezra -p "hi" > /dev/null
-ollama ps                                   # SIZE / PROCESSOR of ezra:latest
-nvidia-smi --query-gpu=memory.used --format=csv
+ollama stop ezra; ollama stop embeddinggemma
+nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits      # baseline
+curl -s localhost:11434/api/generate -d '{"model":"ezra","prompt":"hi","stream":false}' > /dev/null
+nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits      # with ezra
+ollama stop ezra
+curl -s localhost:11434/api/embed -d '{"model":"embeddinggemma","input":"test"}' > /dev/null
+nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits      # with embeddinggemma
+ollama stop embeddinggemma
 ```
 
-Write the measured MiB (plus a little headroom for the parallel slots) to `EZRA_MODEL_VRAM_MIB` in `/etc/lab/lab.env`, and do the same for `embeddinggemma` with a `search_lab_docs` call, writing `EZRA_EMBEDDING_VRAM_MIB`. Then `ollama stop ezra`.
+Each difference from the baseline, plus about 5%, goes into `/etc/lab/lab.env` as `EZRA_MODEL_VRAM_MIB` and `EZRA_EMBEDDING_VRAM_MIB`. With `OLLAMA_NUM_PARALLEL=2`, the KV cache for both slots is allocated at load time, so the measurement already includes it. On the RTX 5090 with `Modelfile.lab` this came to `EZRA_MODEL_VRAM_MIB=17400` and `EZRA_EMBEDDING_VRAM_MIB=1850`.
 
 ## 4. GPU leases and the uv / python wrappers
 
-Create the `labstatus` account first, because it owns the lease directory:
+Create the `labstatus` account first, because it owns the lease directory; tmpfiles skips the directory when the account does not exist yet. `install -D` also creates `/etc/sysusers.d`, which Arch does not always have:
 
 ```shell
 cd /opt/ezra
-sudo cp deploy/sysusers.d/labstatus.conf /etc/sysusers.d/ && sudo systemd-sysusers
-sudo cp deploy/tmpfiles.d/gpu-leases.conf /etc/tmpfiles.d/ && sudo systemd-tmpfiles --create
+sudo install -D -m 644 deploy/sysusers.d/labstatus.conf /etc/sysusers.d/labstatus.conf
+sudo systemd-sysusers
+id labstatus                                # must exist before the next line
+sudo install -D -m 644 deploy/tmpfiles.d/gpu-leases.conf /etc/tmpfiles.d/gpu-leases.conf
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/gpu-leases.conf
 sudo install -m 755 src/ezra/gpu/gpu_lease.py /usr/local/bin/gpu-lease
 ls -la /run/gpu-leases                      # drwxrwxrwt labstatus, and .admission.lock
 gpu-lease status
+gpu-lease free                              # prints a number; "invalid choice" means an old checkout
 ```
 
 Remove the old Safe Python / Safe UV setup before installing the wrappers. If the real `uv` was renamed to `uv-real`, reinstall it so pacman owns it again:
@@ -110,7 +123,9 @@ which -a uv python                          # see what is there now
 sudo rm -f /usr/local/bin/safe-uv /usr/local/bin/safe-python /usr/local/bin/uv-real
 sudo pacman -S uv                           # only if /usr/bin/uv was moved
 sudo install -m 755 deploy/bin/lab-shim /usr/local/bin/lab-shim
-for n in uv python python3; do sudo ln -sf lab-shim /usr/local/bin/$n; done
+sudo ln -sf lab-shim /usr/local/bin/uv
+sudo ln -sf lab-shim /usr/local/bin/python
+sudo ln -sf lab-shim /usr/local/bin/python3
 ```
 
 Check, as a member:
@@ -119,24 +134,35 @@ Check, as a member:
 which -a uv                                 # /usr/local/bin/uv first, then /usr/bin/uv
 uv --version                                # passes straight through
 GPU=1G python -c "print('no check for -c')"
-echo 'import os; print(os.environ.get("LAB_GPU_LEASED"))' > /tmp/t.py && GPU=1G python /tmp/t.py   # prints 1
+echo 'import subprocess; print(subprocess.run(["gpu-lease", "status"], capture_output=True, text=True).stdout)' > /tmp/t.py
+GPU=1G python /tmp/t.py                     # lists your 1.0 GiB lease
 ```
+
+The last command must list a lease held by you and must not print `running without a GPU lease`; that message means `gpu-lease` or `/run/gpu-leases` is missing.
 
 A member whose own `uv` is in `~/.local/bin` bypasses the wrapper; ask them to remove it and use the system `uv`.
 
 ## 5. Status page: lab-status
 
 ```shell
-sudo cp deploy/systemd/lab-status.service /etc/systemd/system/
+sudo install -D -m 644 deploy/systemd/lab-status.service /etc/systemd/system/lab-status.service
 sudo systemctl daemon-reload && sudo systemctl enable --now lab-status
-systemctl status lab-status
-curl -s localhost:8090/api/status | head -c 300
 ```
 
-The unit expects `/opt/ezra/.venv/bin/lab-status`; adjust `ExecStart` if Ezra lives elsewhere. Open the page to members on ZeroTier only:
+Wait a few seconds; the first snapshot takes about a second, so an immediate `curl` may print nothing.
 
 ```shell
-sudo ufw allow from <zerotier-subnet> to any port 8090 proto tcp
+systemctl status lab-status --no-pager      # active (running), main process python
+journalctl -u lab-status -n 20 --no-pager   # "lab-status: serving on http://0.0.0.0:8090"
+curl -s localhost:8090/api/status | head -c 300
+readlink -f /opt/ezra/.venv/bin/python      # under /opt/uv/python; under /root the unit cannot start (ProtectHome)
+```
+
+The unit expects `/opt/ezra/.venv/bin/lab-status`; adjust `ExecStart` only if Ezra lives elsewhere. Open the page to members on ZeroTier only:
+
+```shell
+ip -4 -brief addr | grep zt                 # the ZeroTier interface and its subnet, e.g. 10.62.89.56/24
+sudo ufw allow from <zerotier-subnet> to any port 8090 proto tcp     # e.g. 10.62.89.0/24
 ```
 
 Then open `http://<LAB_HOST>:8090` from a laptop on ZeroTier. Try a lease to see the page react:
@@ -149,7 +175,11 @@ The lease appears under "GPU 保留" with you as the holder, and the events list
 
 ## 6. Gitea Actions and W&B
 
-**Runner.** Job containers need the lease directory, `gpu-lease`, and the host time zone. In the runner config (`runner-config.yaml` in `/opt/gitea`), extend `container.options`:
+**Runner.** Job containers need the lease directory, `gpu-lease`, and the host time zone. Find the config file the runner really reads, then extend `container.options` **and** `container.valid_volumes` in it. The runner silently drops every `-v` in `options` that is not in `valid_volumes`, and its default `valid_volumes: []` drops them all (including `/opt/lab_data`):
+
+```shell
+sudo docker inspect gitea-runner-1 --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{"\n"}}{{end}}'   # the file mounted at /config.yaml
+```
 
 ```yaml
 container:
@@ -160,20 +190,31 @@ container:
     -v /run/gpu-leases:/run/gpu-leases
     -v /usr/local/bin/gpu-lease:/usr/local/bin/gpu-lease:ro
     -v /etc/localtime:/etc/localtime:ro
+  valid_volumes:
+    - /opt/lab_data
+    - /run/gpu-leases
+    - /usr/local/bin/gpu-lease
+    - /etc/localtime
 ```
 
 ```shell
-cd /opt/gitea && docker compose restart runner
-docker run --rm gitea/runner-images:ubuntu-latest python3 --version   # gpu-lease needs python3 in the job image
+cd /opt/gitea && sudo docker compose restart runner
+sudo docker exec gitea-runner-1 cat /config.yaml | grep -A5 '^  valid_volumes'      # the four paths
+sudo docker run --rm gitea/runner-images:ubuntu-latest python3 --version            # gpu-lease needs python3 in the job image
 ```
 
+`force_pull: true` in the same section pulls the job image before every job (tens of seconds); set it to `false` to skip that, at the cost of pulling image updates by hand.
+
 The paths are host paths: the runner talks to the host's Docker through `/var/run/docker.sock`, so job containers are siblings on the host.
+
+**W&B.** Self-hosted W&B has no public sign-up: the administrator account is created on first visit to port 8080 and adds the other users. Keep its email and password in a password manager. If they are lost, the `local password` tool inside the container only works on old releases that keep users in htpasswd; recreating the instance (`docker compose down`, remove its data volume, `up -d`) works but deletes every run.
 
 **W&B settings in Gitea.**
 
 - Site Administration > Actions > Variables: `WANDB_BASE_URL` = `http://<LAB_HOST>:8080`. It is not secret, and one value serves everyone.
 - Each member, in their own Settings > Actions > Secrets: `WANDB_API_KEY` from their W&B account. Secrets are masked in logs, and user-level secrets reach all of that member's repositories. Instance-level secrets are not offered by Gitea, which is why this is per member.
 - Delete the old instance variable `WANDB_API_KEY` (Site Administration > Actions > Variables) once members have their own secrets: it holds the administrator's key, and variables are not masked in job logs.
+- A missing variable reaches the job as an empty string, and wandb rejects an empty `WANDB_BASE_URL`; the test project and the workshop log offline in that case and say which setting is missing.
 
 **Can job containers reach W&B?** The containers sit on a Docker network and reach port 8080 through the host. ufw may drop that traffic:
 
@@ -183,7 +224,7 @@ docker run --rm --network gitea_gitea curlimages/curl -s -o /dev/null -w "%{http
 
 Anything other than `200` or `30x` means it is blocked. Allow Docker's networks to that port, e.g. `sudo ufw allow from 172.16.0.0/12 to any port 8080 proto tcp`.
 
-**End-to-end run.** The test project lives in the untracked `local/deploy-test/` of this repository (laptop). Push it to a new Gitea repository and run the "GPU smoke test" workflow. Expect:
+**End-to-end run.** The test project lives in the untracked `local/deploy-test/` of this repository (laptop). Copy it, including `uv.lock` and `.gitignore`, to a new repository, push it to Gitea, and run the "GPU smoke test" workflow. `setup-uv` with caching fails without `uv.lock`. The first run downloads the CUDA build of PyTorch (2 to 3 GB). `setup-uv` saves its cache in "Post Set up uv" only when the job succeeds, so every run downloads again until one passes; after that, "Set up uv" should restore the cache. Expect:
 
 - the job log prints `gpu-lease status`, the GPU name (`NVIDIA GeForce RTX 5090`), training lines and a peak memory figure;
 - during the run, the status page shows the lease as `actions <you>/<repo> #N` and the training process as **已登記**;
@@ -253,7 +294,7 @@ Each line of output is `RUN` when a case starts, then `PASS` or `FAIL` with:
 .venv/bin/python -u evals/retrieval.py
 ```
 
-It asks 12 fixed questions against the lab docs in `EZRA_KNOWLEDGE_PATHS` and checks that the expected section is ranked first (hit@1) or in the top three (hit@3), for BM25 alone, dense (embeddinggemma) alone, and the hybrid that Ezra uses. On the laptop the hybrid scored 12/12 and BM25 5/12. The cases name sections of the current docs, so update `CASES` whenever the docs are reorganised, and add questions for new sections. If hybrid drops while dense stays high, tune `DENSE_WEIGHT` in `src/ezra/knowledge/retrieval.py` with this script.
+It asks 12 fixed questions against the lab docs in `EZRA_KNOWLEDGE_PATHS` (read from `lab.env` like Ezra itself) and checks that the expected section is ranked first (hit@1) or in the top three (hit@3), for BM25 alone, dense (embeddinggemma) alone, and the hybrid that Ezra uses. On the laptop the hybrid scored 12/12 and BM25 5/12. The cases name sections of the current docs, so update `CASES` whenever the docs are reorganised, and add questions for new sections. If hybrid drops while dense stays high, tune `DENSE_WEIGHT` in `src/ezra/knowledge/retrieval.py` with this script.
 
 ## When the lab IP changes
 
@@ -264,12 +305,15 @@ It asks 12 fixed questions against the lab docs in `EZRA_KNOWLEDGE_PATHS` and ch
 
 ## Troubleshooting
 
-| Symptom                                | Cause and fix                                                                                                                                             |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ezra says it cannot load its model     | Experiments hold the GPU; it prints who. Wait, or check the status page. Ezra does not fall back to the CPU.                                              |
-| `gpu-lease` refuses with exit 75       | Not enough unreserved memory, or memory did not free up within `--wait` (something without a lease is using the GPU; the status page lists it as 未登記). |
-| `Permission denied: .admission.lock`   | The lock was created by another user before tmpfiles ran; `sudo systemd-tmpfiles --create` recreates it owned by `labstatus`.                             |
-| Leases show the wrong time in job logs | The runner options lack `-v /etc/localtime:/etc/localtime:ro`.                                                                                            |
-| Members cannot run `/opt/ezra`         | Python was installed under `/root`; rerun `uv sync` with `UV_PYTHON_INSTALL_DIR=/opt/uv/python`.                                                          |
-| The wrapper is not used                | `which -a uv`: a `uv` in `~/.local/bin` comes first.                                                                                                      |
-| W&B runs missing from Actions jobs     | `WANDB_API_KEY` secret missing (the run logs offline), or ufw blocks containers from port 8080.                                                           |
+| Symptom                                 | Cause and fix                                                                                                                                             |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ezra says it cannot load its model      | Experiments hold the GPU; it prints who. Wait, or check the status page. Ezra does not fall back to the CPU.                                              |
+| `gpu-lease` refuses with exit 75        | Not enough unreserved memory, or memory did not free up within `--wait` (something without a lease is using the GPU; the status page lists it as 未登記). |
+| `Permission denied: .admission.lock`    | The lock was created by another user before tmpfiles ran; `sudo systemd-tmpfiles --create` recreates it owned by `labstatus`.                             |
+| Leases show the wrong time in job logs  | The runner options lack `-v /etc/localtime:/etc/localtime:ro`.                                                                                            |
+| Members cannot run `/opt/ezra`          | Python was installed under `/root`; rerun `uv sync` with `UV_PYTHON_INSTALL_DIR=/opt/uv/python`.                                                          |
+| The wrapper is not used                 | `which -a uv`: a `uv` in `~/.local/bin` comes first.                                                                                                      |
+| W&B runs missing from Actions jobs      | `WANDB_API_KEY` secret or `WANDB_BASE_URL` variable missing (the run logs offline and says which), or ufw blocks containers from port 8080.               |
+| `gpu-lease: command not found` in a job | The runner config's `valid_volumes` does not list the mounted paths, or the runner was not restarted.                                                     |
+| `running without a GPU lease`           | `gpu-lease` or `/run/gpu-leases` is missing on the host; see step 4.                                                                                      |
+| `cannot stat 'deploy/...'`              | Not in `/opt/ezra`, or the clone predates the commit that added the file: push from the laptop, `git pull`.                                               |
