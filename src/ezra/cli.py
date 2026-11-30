@@ -18,7 +18,9 @@ from rich.syntax import Syntax
 
 from ezra import labenv
 from ezra.agent import Agent, build_system_prompt
+from ezra.agent.compact import CompactError
 from ezra.agent.permissions import Approval, Choice, Permissions
+from ezra.agent.session import Session, SessionError, list_sessions, summary_line
 from ezra.agent.settings import Settings, load_settings, project_root
 from ezra.agent.tools import ALL_TOOLS, ToolKind, make_search_tool, make_status_tool
 from ezra.agent.tools.lab import status_report
@@ -31,6 +33,7 @@ RESULT_PREVIEW_LINES = 3
 ARGUMENT_PREVIEW_CHARS = 80
 PREVIEW_LEXERS = {"edit": "diff", "shell": "bash"}
 EXIT_COMMANDS = ("/exit", "/quit", "exit", "quit")
+LISTED_SESSIONS = 20
 
 
 def state_dir() -> Path:
@@ -38,6 +41,10 @@ def state_dir() -> Path:
     path = base / "ezra"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def sessions_dir() -> Path:
+    return state_dir() / "sessions"
 
 
 class TerminalUI:
@@ -161,7 +168,29 @@ def show_busy(busy: GpuBusy, console: Console, status_url: Optional[str]) -> Non
     console.print(escape(status_report(status_url)), highlight=False)
 
 
+def save_session(session: Session, agent: Agent, console: Console) -> None:
+    try:
+        session.save(agent.messages)
+    except OSError as e:
+        console.print(f"[yellow]Could not save the conversation: {escape(str(e))}[/]")
+
+
 def run_turn(
+    agent: Agent,
+    ui: TerminalUI,
+    console: Console,
+    text: str,
+    session: Session,
+    status_url: Optional[str] = None,
+) -> bool:
+    try:
+        return answer(agent, ui, console, text, status_url)
+    finally:
+        # Interrupted and failed turns leave a valid history, so they are kept too.
+        save_session(session, agent, console)
+
+
+def answer(
     agent: Agent,
     ui: TerminalUI,
     console: Console,
@@ -226,7 +255,11 @@ def show_permissions(permissions: Permissions, console: Console) -> None:
 
 
 def repl(
-    agent: Agent, ui: TerminalUI, console: Console, status_url: Optional[str] = None
+    agent: Agent,
+    ui: TerminalUI,
+    console: Console,
+    session: Session,
+    status_url: Optional[str] = None,
 ) -> None:
     bindings = KeyBindings()
 
@@ -240,8 +273,8 @@ def repl(
 
     console.print(f"[bold]Ezra[/] [dim]· {agent.llm.config.model} · {Path.cwd()}[/]")
     console.print(
-        "[dim]/clear resets the conversation, /status shows GPU use, "
-        "/permissions lists rules, /exit quits, "
+        "[dim]/clear starts a new conversation, /compact summarizes this one, "
+        "/status shows GPU use, /permissions lists rules, /exit quits, "
         "Esc+Enter inserts a newline.[/]\n"
     )
 
@@ -258,8 +291,31 @@ def repl(
         if text in EXIT_COMMANDS:
             break
         if text == "/clear":
+            if session.messages:
+                console.print(
+                    f"[dim]Conversation cleared; resume it with --resume {session.id}.[/]"
+                )
+            else:
+                console.print("[dim]Conversation cleared.[/]")
             agent.reset()
-            console.print("[dim]Conversation cleared.[/]")
+            session = Session(session.directory)
+            continue
+        if text == "/compact":
+            try:
+                compacted = agent.compact(ui)
+            except KeyboardInterrupt:
+                console.print("[yellow]Interrupted.[/]")
+                continue
+            except GpuBusy as busy:
+                show_busy(busy, console, status_url)
+                continue
+            except (CompactError, openai.APIError) as e:
+                console.print(f"[red]Could not compact: {escape(str(e))}[/]")
+                continue
+            if compacted:
+                save_session(session, agent, console)
+            else:
+                console.print("[dim]Nothing to compact.[/]")
             continue
         if text == "/permissions":
             show_permissions(agent.permissions, console)
@@ -269,7 +325,7 @@ def repl(
             console.print(escape(status_report(status_url)), highlight=False)
             continue
 
-        run_turn(agent, ui, console, text, status_url)
+        run_turn(agent, ui, console, text, session, status_url)
         console.print()
 
 
@@ -291,6 +347,38 @@ def rebuild_index(knowledge: Optional[KnowledgeBase], console: Console) -> int:
     return 0 if not knowledge.save_error else 1
 
 
+def show_sessions(console: Console) -> None:
+    sessions = list_sessions(sessions_dir(), str(Path.cwd()), LISTED_SESSIONS)
+    if not sessions:
+        console.print("No saved conversations in this directory.")
+        return
+    for session in sessions:
+        console.print(escape(printable(summary_line(session))), highlight=False)
+    console.print("[dim]Resume one with: ezra --resume <id>[/]")
+
+
+def open_session(
+    resume: Optional[str], latest: bool, console: Console
+) -> Optional[Session]:
+    """The conversation to resume, or None for a new one."""
+    directory = sessions_dir()
+    cwd = str(Path.cwd())
+    if resume:
+        session = Session.load(directory, resume)
+        if session.cwd != cwd:
+            console.print(
+                f"[yellow]This conversation was started in {escape(session.cwd)}; "
+                "paths in it are relative to there.[/]"
+            )
+        return session
+    if latest:
+        sessions = list_sessions(directory, cwd, limit=1)
+        if sessions:
+            return sessions[0]
+        console.print("[yellow]No earlier conversation here; starting a new one.[/]")
+    return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="ezra", description="Lab 708 QA / coding agent"
@@ -303,6 +391,21 @@ def main() -> None:
         help="Run a single prompt non-interactively and exit.",
     )
     parser.add_argument(
+        "-c",
+        "--continue",
+        dest="latest",
+        action="store_true",
+        help="Continue the most recent conversation in this directory.",
+    )
+    parser.add_argument(
+        "-r",
+        "--resume",
+        nargs="?",
+        const="",
+        metavar="ID",
+        help="Resume a saved conversation; without an ID, list those in this directory.",
+    )
+    parser.add_argument(
         "--index",
         action="store_true",
         help="Rebuild the lab documentation index and exit.",
@@ -311,6 +414,14 @@ def main() -> None:
 
     labenv.apply_defaults()
     console = Console()
+    if args.resume == "":
+        show_sessions(console)
+        return
+    try:
+        resumed = open_session(args.resume, args.latest, console)
+    except SessionError as e:
+        console.print(f"[red]{escape(str(e))}[/]")
+        sys.exit(1)
     root = project_root()
     settings = load_settings(root)
     for error in settings.errors:
@@ -319,7 +430,11 @@ def main() -> None:
         ask_trust(settings, console)
     permissions = Permissions(settings, root)
 
-    llm = LLMClient()
+    try:
+        llm = LLMClient()
+    except ValueError as e:
+        console.print(f"[red]{escape(str(e))}[/]")
+        sys.exit(2)
     status_url = os.getenv("EZRA_STATUS_URL") or labenv.load().get("STATUS_URL")
     try:
         gate = GpuGate.from_env(llm.config.base_url, status_url)
@@ -345,12 +460,18 @@ def main() -> None:
         build_system_prompt(knowledge is not None, lab_resources, status_url),
         permissions,
         gate,
+        llm.context_length(),
     )
+    session = resumed or Session(sessions_dir())
+    if resumed:
+        agent.load(resumed.messages)
+        console.print(f"[dim]Resumed {escape(resumed.preview())} ({resumed.id})[/]")
     ui = TerminalUI(console)
 
     if args.prompt is not None:
-        sys.exit(0 if run_turn(agent, ui, console, args.prompt, status_url) else 1)
-    repl(agent, ui, console, status_url)
+        ok = run_turn(agent, ui, console, args.prompt, session, status_url)
+        sys.exit(0 if ok else 1)
+    repl(agent, ui, console, session, status_url)
 
 
 if __name__ == "__main__":

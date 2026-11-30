@@ -1,10 +1,13 @@
+import urllib.error
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 
 from openai import AsyncOpenAI, OpenAI
 from openai.types.chat import ChatCompletionMessage
 
-from .config import LLMConfig
+from ezra.gpu.gpu_lease import ollama_request, ollama_root
+
+from .config import DEFAULT_CONTEXT_TOKENS, LLMConfig
 
 Message = Dict[str, Any]
 
@@ -20,6 +23,8 @@ class ToolCall:
 class ChatResult:
     content: str
     tool_calls: List[ToolCall] = field(default_factory=list)
+    # Prompt plus reply tokens as counted by the backend, when it reports usage.
+    total_tokens: Optional[int] = None
 
 
 class LLMClient:
@@ -35,9 +40,14 @@ class LLMClient:
         )
 
     def chat(
-        self, messages: List[Message], tools: Optional[List[Dict]] = None
+        self,
+        messages: List[Message],
+        tools: Optional[List[Dict]] = None,
+        max_tokens: Optional[int] = None,
     ) -> ChatCompletionMessage:
-        kwargs = {"tools": tools} if tools else {}
+        kwargs: Dict[str, Any] = {"tools": tools} if tools else {}
+        if max_tokens:
+            kwargs["max_tokens"] = max_tokens
         response = self._client.chat.completions.create(
             model=self.config.model,
             messages=messages,
@@ -70,13 +80,18 @@ class LLMClient:
             messages=messages,
             temperature=self.config.temperature,
             stream=True,
+            stream_options={"include_usage": True},
             **kwargs,
         )
 
         content: List[str] = []
         calls: Dict[int, ToolCall] = {}
+        total_tokens = None
         try:
             for chunk in stream:
+                # Usage comes in a final chunk without choices.
+                if chunk.usage:
+                    total_tokens = chunk.usage.total_tokens
                 if not chunk.choices:
                     continue
                 delta = chunk.choices[0].delta
@@ -100,13 +115,31 @@ class LLMClient:
             call = calls[index]
             call.id = call.id or f"call_{index}"
             tool_calls.append(call)
-        return ChatResult("".join(content), tool_calls)
+        return ChatResult("".join(content), tool_calls, total_tokens)
 
     def embed(self, texts: List[str]) -> List[List[float]]:
         response = self._client.embeddings.create(
             model=self.config.embedding_model, input=texts
         )
         return [item.embedding for item in sorted(response.data, key=lambda d: d.index)]
+
+    def context_length(self) -> int:
+        """EZRA_CONTEXT_TOKENS, else the num_ctx the Ollama model was built with."""
+        if self.config.context_tokens:
+            return self.config.context_tokens
+        try:
+            info = ollama_request(
+                ollama_root(self.config.base_url),
+                "/api/show",
+                {"model": self.config.model},
+            )
+        except (OSError, ValueError, urllib.error.URLError):
+            return DEFAULT_CONTEXT_TOKENS
+        for line in str(info.get("parameters", "")).splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0] == "num_ctx" and parts[1].isdigit():
+                return int(parts[1])
+        return DEFAULT_CONTEXT_TOKENS
 
     def warmup(self) -> bool:
         print(f"[LLM] Warming up {self.config.model} at {self.config.base_url}...")

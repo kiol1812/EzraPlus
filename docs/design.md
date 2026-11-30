@@ -45,7 +45,7 @@ Status: draft, core decisions settled (see [Decisions](#decisions)). The lab ser
 ```
 
 - **Inference service**: one Ollama instance per machine, run by the distribution's system service (Arch `ollama-cuda`, as the `ollama` system user), so it starts at boot without lingering. It binds to `127.0.0.1` only; Gitea job containers never talk to it directly.
-- **Agent client** (`ezra`) is started by each user in their own terminal. It holds the conversation, the tool loop, permission prompts, and per-user session state under `~/.local/state/ezra`. Tools run as that user, so Linux permissions isolate users from each other without any extra mechanism.
+- **Agent client** (`ezra`) is started by each user in their own terminal. It holds the conversation, the tool loop, permission prompts, and per-user state (input history and saved conversations) under `~/.local/state/ezra`. Tools run as that user, so Linux permissions isolate users from each other without any extra mechanism.
 - **Knowledge index**: a JSON index built from the lab docs (see [Knowledge base](#knowledge-base-hybrid-retrieval-over-the-lab-docs)). The agent calls it through the `search_lab_docs` tool instead of always prepending retrieved context.
 
 Running the whole agent centrally under `user` was rejected. Tools would execute as `user`, so they could not touch members' files without loosening permissions, and they could reach other members' files.
@@ -82,6 +82,8 @@ Tool-calling evaluation (`evals/tool_calling.py`, laptop, `Modelfile.dev`, 2026-
 ### Agent framework: custom tool loop
 
 A small loop over the OpenAI-compatible API with tool calls, written in-house. A coding agent needs tight control over permission prompts, streaming, interruption, and context compaction, and LangChain / LangGraph abstractions get in the way of that. The LangChain dependencies are dropped once the loop replaces `basic_agent.py`.
+
+Conversations are saved after every turn as JSON without the system prompt, which is rebuilt on resume. Compaction is triggered before a model call once the history reaches 75% of the context window, measured from the usage the backend reports for the previous reply plus an estimate for the messages added since (about four ASCII characters or one CJK character per token). Earlier turns are replaced by a model-written summary; the current turn is never summarized, because the model is still working from it, and only its already used tool results are clipped. Each new tool result is capped at a quarter of the window, since a result the model has not seen yet cannot be summarized away. A small model loses track of a task summarized mid-turn: in a test with a 2k window it summarized the file it had just read and then asked what the task was. `/compact` summarizes everything between turns.
 
 ### Permission model: Claude Code style
 

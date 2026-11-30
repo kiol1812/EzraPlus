@@ -4,13 +4,25 @@ from typing import Any, Dict, List, Optional, Protocol, Tuple
 from ezra.gpu import GpuGate
 from ezra.llm import ChatResult, LLMClient, ToolCall
 from ezra.llm.client import Message
+from ezra.llm.config import DEFAULT_CONTEXT_TOKENS
 
+from .compact import (
+    CompactError,
+    compact_history,
+    estimate_tokens,
+    fit,
+    history_tokens,
+)
 from .permissions import Approval, Choice, Decision, Permissions
 from .settings import Rule
 from .tools import Tool, ToolError, ToolKind
 
 MAX_STEPS = 25
-INTERRUPTED = "[Interrupted by the user before this tool finished.]"
+# Compact once the conversation fills this share of the context window.
+COMPACT_AT = 0.75
+# Largest share of the context window a single tool result may take.
+TOOL_OUTPUT_SHARE = 0.25
+INTERRUPTED = "[Interrupted before this tool finished.]"
 
 
 def denial_message(feedback: str) -> str:
@@ -46,26 +58,81 @@ class Agent:
         system_prompt: str,
         permissions: Optional[Permissions] = None,
         gate: Optional[GpuGate] = None,
+        context_tokens: Optional[int] = None,
     ):
         self.llm = llm
         self.gate = gate
         self.tools = {tool.name: tool for tool in tools}
         self.permissions = permissions or Permissions()
         self.system_prompt = system_prompt
+        # None turns automatic compaction off.
+        self.context_tokens = context_tokens
         self.messages: List[Message] = []
+        # Message count and token total the backend reported for the last reply.
+        self._measured: Optional[Tuple[int, int]] = None
         self.reset()
 
     def reset(self) -> None:
-        self.messages = [{"role": "system", "content": self.system_prompt}]
+        self.load([])
+
+    def load(self, history: List[Message]) -> None:
+        """Start from an earlier conversation, under the current system prompt."""
+        self.messages = [{"role": "system", "content": self.system_prompt}] + history
+        self._measured = None
+
+    def context_used(self, schemas: List[Dict]) -> int:
+        if self._measured and self._measured[0] <= len(self.messages):
+            count, tokens = self._measured
+            return tokens + history_tokens(self.messages[count:])
+        return history_tokens(self.messages) + estimate_tokens(json.dumps(schemas))
+
+    def compact(self, ui: AgentUI, in_turn: bool = False) -> bool:
+        """Summarize older messages; False when there was nothing to compact.
+
+        Raises CompactError when the model gives no usable summary.
+        """
+        history = self.messages[1:]
+        if not history:
+            return False
+        if self.gate:
+            self.gate.ensure(self.llm.config.model, "EZRA_MODEL_VRAM_MIB")
+        ui.begin_response()
+        try:
+            compacted = compact_history(
+                self.llm,
+                history,
+                self.context_tokens or DEFAULT_CONTEXT_TOKENS,
+                in_turn,
+            )
+        finally:
+            ui.end_response()
+        if compacted is None:
+            return False
+        before, after = history_tokens(history), history_tokens(compacted)
+        self.load(compacted)
+        ui.on_notice(f"Compacted about {before} tokens of history into {after}.")
+        return True
 
     def run(self, user_input: str, ui: AgentUI) -> None:
         self.messages.append({"role": "user", "content": user_input})
         schemas = [tool.schema() for tool in self.tools.values()]
+        compact_failed = False
 
         try:
             for _ in range(MAX_STEPS):
                 if self.gate:
                     self.gate.ensure(self.llm.config.model, "EZRA_MODEL_VRAM_MIB")
+                if (
+                    self.context_tokens
+                    and not compact_failed
+                    and self.context_used(schemas) > self.context_tokens * COMPACT_AT
+                ):
+                    try:
+                        self.compact(ui, in_turn=True)
+                    except CompactError as e:
+                        # Retrying every step would only repeat the same slow call.
+                        compact_failed = True
+                        ui.on_notice(f"Could not compact the conversation: {e}.")
                 ui.begin_response()
                 try:
                     result = self.llm.stream_chat(
@@ -75,19 +142,28 @@ class Agent:
                     ui.end_response()
 
                 self.messages.append(self._assistant_message(result))
+                if result.total_tokens:
+                    self._measured = (len(self.messages), result.total_tokens)
                 if not result.tool_calls:
                     return
 
                 for call in result.tool_calls:
-                    output = self._execute(call, ui)
+                    output = self._fit_output(self._execute(call, ui))
                     self.messages.append(
                         {"role": "tool", "tool_call_id": call.id, "content": output}
                     )
 
             ui.on_notice(f"Stopped after {MAX_STEPS} steps without a final answer.")
-        except KeyboardInterrupt:
+        except BaseException:
+            # Keep the history valid for the next turn and for saved sessions.
             self._close_pending_calls()
             raise
+
+    def _fit_output(self, output: str) -> str:
+        """Keep one tool result from filling the context window on its own."""
+        if not self.context_tokens:
+            return output
+        return fit(output, int(self.context_tokens * TOOL_OUTPUT_SHARE))
 
     def _execute(self, call: ToolCall, ui: AgentUI) -> str:
         output, is_error = self._dispatch(call, ui)

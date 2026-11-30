@@ -51,6 +51,7 @@ set -Ux EZRA_KNOWLEDGE_PATHS "$HOME/Documents/typst_playground/server"  # lab do
 | ------------------------- | ------------------------------ | ------------------------------------------------------------ |
 | `EZRA_API_KEY`            | `ollama`                       | API key for the endpoint                                     |
 | `EZRA_TEMPERATURE`        | `0`                            | Sampling temperature                                         |
+| `EZRA_CONTEXT_TOKENS`     | the model's `num_ctx`, or 4096 | Context window used to decide when to compact                |
 | `EZRA_EMBEDDING_MODEL`    | `embeddinggemma`               | Embedding model for lab docs search                          |
 | `EZRA_KNOWLEDGE_INDEX`    | `~/.cache/ezra/knowledge.json` | Index file; point it at a shared path in the lab             |
 | `EZRA_GPU_LEASE_DIR`      | `/run/gpu-leases`              | GPU lease directory; GPU checks are off if it does not exist |
@@ -71,9 +72,15 @@ uv run python -m ezra.llm
 Start the terminal agent in the directory you want to work in:
 
 ```shell
-uv run ezra                 # interactive; /clear resets, /status shows GPU use, /exit (or exit) quits, Esc+Enter inserts a newline
+uv run ezra                 # interactive; /clear starts over, /compact summarizes, /status shows GPU use, /exit (or exit) quits, Esc+Enter inserts a newline
 uv run ezra -p "question"   # one prompt, then exit
+uv run ezra -c              # continue the most recent conversation in this directory (also with -p)
+uv run ezra --resume        # list this directory's conversations; --resume <id> continues one
 ```
+
+Every conversation is saved after each turn to `~/.local/state/ezra/sessions/<id>.json` (readable only by you, since it holds file contents and command output). `/clear` starts a new one and prints the id of the old one. A resumed conversation gets a fresh system prompt, so the date and working directory are current.
+
+When the conversation fills three quarters of the context window, Ezra summarizes the earlier turns with the model and keeps the current turn as it is, shortening only tool results it has already used. A single tool result is shortened to a quarter of the window. `/compact` summarizes the whole conversation by hand. The window size comes from the `num_ctx` of the Ollama model (`EZRA_CONTEXT_TOKENS` overrides it); without compaction Ollama would silently drop the oldest messages.
 
 Tools and permissions:
 
@@ -107,7 +114,7 @@ Rules live in `~/.config/ezra/settings.json` (user) and `<project>/.ezra/setting
 - Deny rules win and block the call without asking, including commands nested in a chain, a substitution or `bash -c`. They match words, not intent, so deny a whole program (`run_shell(rm:*)`) rather than one way of calling it.
 - Allow prefix rules never match commands containing `;`, `&`, `|`, `$`, backticks, parentheses or redirections, so `git status && rm -rf ~` does not slip through `git status:*`.
 
-Input history is kept in `~/.local/state/ezra/`.
+Input history and saved conversations are kept in `~/.local/state/ezra/`.
 
 ### Lab documentation search
 
