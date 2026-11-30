@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from .files import write_public
+
 DEFAULT_FILE = "/var/lib/labstatus/storage.json"
 DATA_ROOT = Path("/opt/lab_data")
 # Filesystems worth showing; paths on the same device are shown once.
@@ -100,8 +102,6 @@ def scan(file: Optional[Path] = None, du_seconds: float = DU_SECONDS) -> dict:
         result["members"] = rows
         result["members_time"] = time.time()
     file.parent.mkdir(parents=True, exist_ok=True)
-    temporary = file.with_suffix(".tmp")
-    temporary.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-    temporary.chmod(0o644)
-    temporary.replace(file)
+    # Runs as root in a directory the labstatus account owns.
+    write_public(file, json.dumps(result, ensure_ascii=False))
     return result

@@ -33,9 +33,20 @@ DEFAULT_WAIT = 120
 POLL_SECONDS = 2
 # EX_TEMPFAIL: the GPU is busy now, try again later.
 EXIT_BUSY = 75
+# Terminal control (ESC, C1) and bidi characters; tabs and newlines are kept.
+CONTROL = re.compile(
+    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]"
+)
 MIB = 1024 * 1024
 SIZE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([gm]i?b?)?\s*$", re.IGNORECASE)
 CONTAINER_ID = re.compile(r"/containers/([0-9a-f]{64})/")
+
+
+def printable(text: str) -> str:
+    """Text safe to print in someone else's terminal: lease commands and
+    reservations come from other accounts, and escape codes could rewrite the
+    screen or the clipboard."""
+    return CONTROL.sub("", text)
 
 
 class Busy(Exception):
@@ -147,7 +158,9 @@ class Lease:
     def describe(self) -> str:
         what = f"actions {self.job}" if self.source == "actions" else self.command
         since = time.strftime("%H:%M", time.localtime(self.started_at))
-        return f"{self.owner} ({what}, {self.vram_mib / 1024:.1f} GiB, since {since})"
+        return printable(
+            f"{self.owner} ({what}, {self.vram_mib / 1024:.1f} GiB, since {since})"
+        )
 
 
 def is_held(path: Path) -> bool:
@@ -243,7 +256,9 @@ def describe_reservation(item: dict) -> str:
         time.strftime("%H:%M", time.localtime(item[k])) for k in ("start", "end")
     )
     note = f", {item['note']}" if item.get("note") else ""
-    return f"{item['name']} ({item['vram_mib'] / 1024:.0f} GiB, {span}{note})"
+    return printable(
+        f"{item['name']} ({item['vram_mib'] / 1024:.0f} GiB, {span}{note})"
+    )
 
 
 @contextmanager

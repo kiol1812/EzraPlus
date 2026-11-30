@@ -12,6 +12,7 @@ import urllib.request
 from typing import List, Optional
 
 from ezra import labenv
+from ezra.gpu.gpu_lease import printable
 
 TIMEOUT = 1
 MAX_RESERVATIONS = 3
@@ -70,7 +71,8 @@ def main(status_url: Optional[str] = None) -> int:
         text = lines(data, status_url)
     except (KeyError, TypeError):
         return 0
-    print("\n".join(f"[Lab 708] {line}" for line in text))
+    # Reservations are typed in by anyone who can reach the page.
+    print("\n".join(f"[Lab 708] {printable(line)}" for line in text))
     return 0
 
 

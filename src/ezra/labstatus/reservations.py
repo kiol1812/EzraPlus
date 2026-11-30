@@ -6,12 +6,15 @@ takes a lease during another person's reservation.
 
 import hashlib
 import json
+import math
 import secrets
 import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from ezra.gpu.gpu_lease import lease_dir
+from ezra.gpu.gpu_lease import lease_dir, printable
+
+from .files import write_public
 
 MAX_NAME = 40
 MAX_NOTE = 200
@@ -21,6 +24,11 @@ AHEAD_DAYS = 30
 EXPORT_AHEAD_SECONDS = 3600
 # Not *.json and not *.tmp, so gpu-lease never mistakes it for a lease.
 EXPORT_NAME = ".reservations"
+
+
+def clean(value: object) -> str:
+    """One line of text without control characters; it ends up in terminals."""
+    return " ".join(printable(str(value or "")).split())
 
 
 class ReservationError(ValueError):
@@ -39,17 +47,21 @@ def validate(data: object, total_mib: int, now: Optional[float] = None) -> Dict:
     now = time.time() if now is None else now
     if not isinstance(data, dict):
         raise ReservationError("格式錯誤")
-    name = str(data.get("name") or "").strip()
-    note = str(data.get("note") or "").strip()
+    name = clean(data.get("name"))
+    note = clean(data.get("note"))
     if not name or len(name) > MAX_NAME:
         raise ReservationError(f"名字必填，最多 {MAX_NAME} 字")
     if len(note) > MAX_NOTE:
         raise ReservationError(f"備註最多 {MAX_NOTE} 字")
     try:
-        vram_mib = int(float(data.get("vram_gib")) * 1024)
-        start, end = float(data.get("start")), float(data.get("end"))
+        vram_gib, start, end = (
+            float(data.get(key)) for key in ("vram_gib", "start", "end")
+        )
     except (TypeError, ValueError):
         raise ReservationError("請填寫用量與起訖時間")
+    if not all(map(math.isfinite, (vram_gib, start, end))):
+        raise ReservationError("請填寫用量與起訖時間")
+    vram_mib = int(vram_gib * 1024)
     if not 0 < vram_mib <= total_mib:
         raise ReservationError(f"用量需介於 0 與 {total_mib / 1024:.0f} GiB 之間")
     if end <= start:
@@ -110,8 +122,6 @@ def export(
             return False
     except OSError:
         pass
-    temporary = path.with_name(EXPORT_NAME + ".new")
-    temporary.write_text(text, encoding="utf-8")
-    temporary.chmod(0o644)
-    temporary.replace(path)
+    # The lease directory is world-writable.
+    write_public(path, text)
     return True

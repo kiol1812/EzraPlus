@@ -41,7 +41,7 @@ Check that a normal member can run it:
 sudo -u <some-member> /opt/ezra/.venv/bin/python -c "import ezra; print('ok')"
 ```
 
-To update later: `cd /opt/ezra && sudo git pull && sudo env UV_PYTHON_INSTALL_DIR=/opt/uv/python uv sync --frozen --no-dev`, then `sudo systemctl restart lab-status`.
+To update later: `cd /opt/ezra && sudo git pull && sudo env UV_PYTHON_INSTALL_DIR=/opt/uv/python uv sync --frozen --no-dev`, then `sudo systemctl restart lab-status`. `git pull` does not touch the copies installed outside `/opt/ezra`, so reinstall the ones that changed (`git diff --stat ORIG_HEAD` lists them): `src/ezra/gpu/gpu_lease.py` to `/usr/local/bin/gpu-lease`, which job containers also mount, and `deploy/bin/lab-shim`, `lab-setup` and `lab-adduser` as in steps 4 and 8.
 
 ## 2. Lab settings: /etc/lab/lab.env
 

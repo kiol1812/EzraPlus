@@ -1,4 +1,5 @@
 import json
+import math
 import secrets
 import time
 from http import HTTPStatus
@@ -38,9 +39,10 @@ def when(start: float, end: float) -> str:
 
 def number(query: Dict[str, list], key: str, default: float, limit: float) -> float:
     try:
-        return min(max(float(query.get(key, [default])[0]), 0), limit)
+        value = float(query.get(key, [default])[0])
     except ValueError:
         return default
+    return min(max(value, 0), limit) if math.isfinite(value) else default
 
 
 def make_handler(monitor: Monitor, worker: GiteaWorker, links: Dict[str, Any]):
@@ -119,8 +121,15 @@ def make_handler(monitor: Monitor, worker: GiteaWorker, links: Dict[str, Any]):
             else:
                 self.send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
 
+        def content_length(self) -> int:
+            """Declared body size; ValueError unless it is a non-negative integer."""
+            text = (self.headers.get("Content-Length") or "0").strip()
+            if not (text.isascii() and text.isdigit()):
+                raise ValueError("格式錯誤")
+            return int(text)
+
         def body(self) -> object:
-            length = int(self.headers.get("Content-Length") or 0)
+            length = self.content_length()
             if length > MAX_BODY_BYTES:
                 raise ValueError("內容太長")
             return json.loads(self.rfile.read(length) or b"null")
@@ -164,7 +173,11 @@ def make_handler(monitor: Monitor, worker: GiteaWorker, links: Dict[str, Any]):
             if not worker.feedback_enabled:
                 self.json({"error": "意見箱尚未設定"}, HTTPStatus.SERVICE_UNAVAILABLE)
                 return
-            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                length = self.content_length()
+            except ValueError:
+                self.json({"error": "格式錯誤"}, HTTPStatus.BAD_REQUEST)
+                return
             if length > MAX_BODY_BYTES:
                 self.json({"error": "內容太長"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
                 return
