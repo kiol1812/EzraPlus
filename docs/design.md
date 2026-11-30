@@ -91,7 +91,7 @@ A small loop over the OpenAI-compatible API with tool calls, written in-house. A
 | Edit / write file                             | Ask for confirmation |
 | Shell command                                 | Ask for confirmation |
 
-Rules live in `~/.config/ezra/settings.json` (user) and `<project>/.ezra/settings.json` (project), with the grammar `tool` or `tool(spec)`: an exact command or a `prefix:*` for `run_shell`, a glob relative to the project root for file tools. Deny rules win and are checked against every segment of a chained command; allow prefix rules never match commands with shell metacharacters. Confirmation offers allow once, allow for the session, allow and save to the project settings, or deny with feedback for the model. Edits outside the project root always ask.
+Rules live in `~/.config/ezra/settings.json` (user) and `<project>/.ezra/settings.json` (project), with the grammar `tool` or `tool(spec)`: an exact command or a `prefix:*` for `run_shell`, a glob relative to the project root for file tools. Deny rules win and are checked against every simple command, including those inside substitutions, subshells and `bash -c`, after removing `sudo`/`env`/`VAR=` prefixes. Allow prefix rules never match commands with shell metacharacters. Project allow rules apply only once the user trusts that exact file (by hash, in `~/.config/ezra/trusted.json`), so a cloned repository cannot approve its own commands. Confirmation offers allow once, allow for the session, allow and save to the project settings, or deny with feedback for the model. Edits outside the project root always ask.
 
 ### Knowledge base: hybrid retrieval over the lab docs
 

@@ -103,7 +103,8 @@ Rules live in `~/.config/ezra/settings.json` (user) and `<project>/.ezra/setting
 ```
 
 - `tool` matches every call; `tool(spec)` narrows it. For `run_shell`, the spec is an exact command, or a prefix ending in `:*`. For file tools it is a glob relative to the project root.
-- Deny rules win and block the call without asking. They check every segment of a chained command.
+- Project allow rules apply only after you trust that file: on the first start, and whenever the file changes, Ezra lists them and asks. A cloned repository therefore cannot approve its own commands. Rules you save with `p` are trusted automatically. Accepted files are recorded by hash in `~/.config/ezra/trusted.json`; project deny rules always apply.
+- Deny rules win and block the call without asking, including commands nested in a chain, a substitution or `bash -c`. They match words, not intent, so deny a whole program (`run_shell(rm:*)`) rather than one way of calling it.
 - Allow prefix rules never match commands containing `;`, `&`, `|`, `$`, backticks, parentheses or redirections, so `git status && rm -rf ~` does not slip through `git status:*`.
 
 Input history is kept in `~/.local/state/ezra/`.

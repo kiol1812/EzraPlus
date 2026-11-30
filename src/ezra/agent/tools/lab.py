@@ -4,7 +4,13 @@ import urllib.error
 import urllib.request
 from typing import Dict, List, Optional
 
-from ezra.gpu.gpu_lease import active_leases, gpu_memory, ollama_loaded, ollama_root
+from ezra.gpu.gpu_lease import (
+    active_leases,
+    gpu_memory,
+    ollama_loaded,
+    ollama_root,
+    printable,
+)
 
 from .base import Tool
 
@@ -149,7 +155,8 @@ def status_report(status_url: Optional[str]) -> str:
         "`gpu-lease run --vram <用量> -- uv run train.py`；主機上的短測試用 "
         "`GPU=<用量> uv run train.py`。"
     )
-    return "\n".join(lines)
+    # Reservations and process command lines come from other accounts.
+    return printable("\n".join(lines))
 
 
 def make_status_tool(status_url: Optional[str]) -> Tool:

@@ -13,11 +13,13 @@ from .gpu_lease import (
     ollama_loaded,
     ollama_request,
     ollama_root,
+    parse_size,
 )
 
 # Weights on disk understate what a loaded model takes (KV cache, buffers).
 SIZE_FACTOR = 1.2
 SIZE_OVERHEAD_MIB = 512
+VRAM_VARIABLES = ("EZRA_MODEL_VRAM_MIB", "EZRA_EMBEDDING_VRAM_MIB")
 
 
 class GpuBusy(Exception):
@@ -72,6 +74,17 @@ def take_snapshot(root: str) -> Optional[Snapshot]:
     return Snapshot(memory, active_leases(), ollama_loaded(root))
 
 
+def explicit_mib(env_var: str) -> Optional[int]:
+    """The size set in env_var (MiB, or with a G/M unit), None when unset."""
+    value = os.getenv(env_var, "").strip()
+    if not value:
+        return None
+    try:
+        return parse_size(value)
+    except ValueError as e:
+        raise ValueError(f"{env_var}: {e}") from None
+
+
 class GpuGate:
     """Refuses to load a model onto a GPU that experiments have reserved."""
 
@@ -84,11 +97,17 @@ class GpuGate:
         cls, base_url: str, status_url: Optional[str] = None
     ) -> Optional["GpuGate"]:
         # No lease directory means the lease system is not installed on this machine.
-        return cls(base_url, status_url) if lease_dir().is_dir() else None
+        if not lease_dir().is_dir():
+            return None
+        # Fail at startup rather than in the middle of a conversation.
+        for variable in VRAM_VARIABLES:
+            explicit_mib(variable)
+        return cls(base_url, status_url)
 
     def required_mib(self, model: str, env_var: str) -> Optional[int]:
-        if os.getenv(env_var):
-            return int(os.environ[env_var])
+        explicit = explicit_mib(env_var)
+        if explicit is not None:
+            return explicit
         size = model_size_mib(self.root, model)
         if size is None:
             return None
@@ -102,7 +121,9 @@ class GpuGate:
         if not snapshot.leases:
             return None
         # Unknown size: assume it needs the whole GPU rather than risk an OOM.
-        need = self.required_mib(model, env_var) or snapshot.memory.total_mib
+        need = self.required_mib(model, env_var)
+        if need is None:
+            need = snapshot.memory.total_mib
         headroom = snapshot.model_headroom()
         if need <= headroom:
             return None

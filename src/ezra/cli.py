@@ -19,11 +19,11 @@ from rich.syntax import Syntax
 from ezra import labenv
 from ezra.agent import Agent, build_system_prompt
 from ezra.agent.permissions import Approval, Choice, Permissions
-from ezra.agent.settings import load_settings, project_root
+from ezra.agent.settings import Settings, load_settings, project_root
 from ezra.agent.tools import ALL_TOOLS, ToolKind, make_search_tool, make_status_tool
 from ezra.agent.tools.lab import status_report
 from ezra.gpu import GpuBusy, GpuGate
-from ezra.gpu.gpu_lease import lease_dir
+from ezra.gpu.gpu_lease import lease_dir, printable
 from ezra.knowledge import KnowledgeBase, default_index_path, knowledge_paths
 from ezra.llm import LLMClient
 
@@ -61,7 +61,7 @@ class TerminalUI:
                 vertical_overflow="visible",
             )
             self._live.start()
-        self._text += text
+        self._text += printable(text)
         self._live.update(Markdown(self._text))
 
     def end_response(self) -> None:
@@ -74,7 +74,9 @@ class TerminalUI:
         summary = ", ".join(
             f"{key}={self._preview(value)}" for key, value in arguments.items()
         )
-        self.console.print(f"[bold cyan]>[/] [bold]{name}[/]({escape(summary)})")
+        self.console.print(
+            f"[bold cyan]>[/] [bold]{name}[/]({escape(printable(summary))})"
+        )
 
     def on_tool_result(self, output: str, is_error: bool) -> None:
         lines = output.splitlines() or [""]
@@ -83,7 +85,10 @@ class TerminalUI:
             shown.append(f"... ({len(lines) - RESULT_PREVIEW_LINES} more lines)")
         style = "red" if is_error else "dim"
         for line in shown:
-            self.console.print(f"  [{style}]{escape(line)}[/]", highlight=False)
+            # Tool output can carry escape codes from files or commands.
+            self.console.print(
+                f"  [{style}]{escape(printable(line))}[/]", highlight=False
+            )
 
     def on_notice(self, message: str) -> None:
         self.console.print(f"[yellow]{escape(message)}[/]")
@@ -93,7 +98,10 @@ class TerminalUI:
     ) -> Approval:
         self.console.print(
             Panel(
-                Syntax(preview, PREVIEW_LEXERS.get(kind, "text"), word_wrap=True),
+                # Escape codes must not hide part of what is being approved.
+                Syntax(
+                    printable(preview), PREVIEW_LEXERS.get(kind, "text"), word_wrap=True
+                ),
                 title=f"{name} needs your approval",
                 title_align="left",
                 border_style="yellow",
@@ -183,6 +191,25 @@ def run_turn(
     return False
 
 
+def ask_trust(settings: Settings, console: Console) -> None:
+    """Project allow rules apply only once the user accepts that exact file."""
+    rules = ", ".join(map(str, settings.untrusted))
+    console.print(
+        f"[yellow]{escape(str(settings.untrusted_source))} allows without asking: "
+        f"{escape(printable(rules))}[/]"
+    )
+    answer = ""
+    if sys.stdin.isatty():
+        try:
+            answer = prompt("Trust these rules in this project? (y/N) ").strip()
+        except EOFError:
+            pass
+    if answer.lower() in ("y", "yes"):
+        settings.trust_project()
+    else:
+        console.print("[yellow]Ignored; Ezra will ask before these actions.[/]")
+
+
 def show_permissions(permissions: Permissions, console: Console) -> None:
     settings = permissions.settings
     console.print(f"[bold]Project root[/] {permissions.root}")
@@ -191,6 +218,7 @@ def show_permissions(permissions: Permissions, console: Console) -> None:
     for title, rules in (
         ("Allow", settings.allow),
         ("Allow (this session)", permissions.session),
+        ("Allow (project, not trusted)", settings.untrusted),
         ("Deny", settings.deny),
     ):
         listed = ", ".join(map(str, rules)) or "-"
@@ -287,11 +315,17 @@ def main() -> None:
     settings = load_settings(root)
     for error in settings.errors:
         console.print(f"[yellow]Ignored invalid settings file {escape(error)}[/]")
+    if settings.untrusted:
+        ask_trust(settings, console)
     permissions = Permissions(settings, root)
 
     llm = LLMClient()
     status_url = os.getenv("EZRA_STATUS_URL") or labenv.load().get("STATUS_URL")
-    gate = GpuGate.from_env(llm.config.base_url, status_url)
+    try:
+        gate = GpuGate.from_env(llm.config.base_url, status_url)
+    except ValueError as e:
+        console.print(f"[red]{escape(str(e))}[/]")
+        sys.exit(2)
     tools = list(ALL_TOOLS)
     knowledge = None
     if knowledge_paths():
