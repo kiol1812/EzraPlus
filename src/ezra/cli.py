@@ -267,7 +267,7 @@ def repl(
     def _(event):
         event.current_buffer.insert_text("\n")
 
-    session = PromptSession(
+    prompt_session = PromptSession(
         history=FileHistory(str(state_dir() / "history")), key_bindings=bindings
     )
 
@@ -280,7 +280,7 @@ def repl(
 
     while True:
         try:
-            text = session.prompt("> ").strip()
+            text = prompt_session.prompt("> ").strip()
         except KeyboardInterrupt:
             continue
         except EOFError:
