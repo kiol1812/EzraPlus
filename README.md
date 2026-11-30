@@ -171,7 +171,7 @@ deploy/ollama/      Modelfiles that build the `ezra` model per machine
 deploy/tmpfiles.d/  Creates the shared /run/gpu-leases directory
 deploy/sysusers.d/  Creates the labstatus system account
 deploy/systemd/     lab-status service unit, lab-storage timer
-deploy/bin/         lab-shim (the uv / python wrapper), lab-adduser and lab-setup (new members)
+deploy/bin/         lab-shim (the uv / python wrapper), lab-adduser and lab-setup (new members), lab-check (after updates)
 deploy/fish/        Login message for fish (announcements, GPU, reservations)
 deploy/profile.d/   The same login message for bash
 src/ezra/

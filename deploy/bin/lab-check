@@ -1,0 +1,430 @@
+#!/usr/bin/env bash
+# Check that the lab machine runs what /opt/ezra holds, and that it works:
+#
+#   sudo install -m 755 deploy/bin/lab-check /usr/local/sbin/lab-check
+#   sudo lab-check              # deployment and health; fetches to compare with the remote
+#   sudo lab-check --no-fetch   # the same, offline
+#   lab-check --health          # health only, any account
+#
+# Deployment: copies installed outside /opt/ezra that differ from the checkout, a
+# checkout behind or ahead of its remote, an outdated virtual environment,
+# services not restarted since the last update, and a broken lease directory.
+# Health: the GPU, Ollama and its models, lab-status collecting, Gitea and W&B
+# answering, the storage scan, disk space and the knowledge index.
+# Exits 1 when something needs attention.
+
+set -u
+
+repo=${EZRA_ROOT:-/opt/ezra}
+fetch=1
+deployment=1
+for arg in "$@"; do
+    case "$arg" in
+        --no-fetch) fetch=0 ;;
+        --health) deployment=0 ;;
+        *)
+            echo "usage: sudo lab-check [--no-fetch] | lab-check --health" >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [ "$deployment" = 1 ] && [ "$(id -u)" -ne 0 ]; then
+    echo "lab-check: run as root (sudo) to read the system files and the checkout," >&2
+    echo "           or use --health for the health checks only." >&2
+    exit 1
+fi
+
+problems=0
+ok() { echo "  [ok] $*"; }
+bad() {
+    echo "  [!!] $*"
+    problems=$((problems + 1))
+}
+note() { echo "  [--] $*"; }
+git_repo() { git -C "$repo" "$@"; }
+python=$repo/.venv/bin/python
+# Run Ezra's own code, so the checks use the settings and rules Ezra uses.
+ezra_python() { "$python" -I -c "$@"; }
+
+# Settings as Ezra sees them: the caller's environment first, then lab.env.
+status_url="" gitea_url="" wandb_url="" ollama_root="" chat_model="" embedding_model=""
+lease_dir=${EZRA_GPU_LEASE_DIR:-/run/gpu-leases}
+settings=""
+if [ -x "$python" ]; then
+    settings=$(ezra_python '
+import os, shlex
+from ezra import labenv
+from ezra.gpu.gpu_lease import lease_dir, ollama_root
+from ezra.llm import LLMConfig
+lab = labenv.load()
+labenv.apply_defaults(lab)
+config = LLMConfig.from_env()
+values = {
+    "status_url": os.getenv("STATUS_URL") or lab.get("STATUS_URL", ""),
+    "gitea_url": os.getenv("GITEA_URL") or lab.get("GITEA_URL", ""),
+    "wandb_url": os.getenv("WANDB_URL") or lab.get("WANDB_URL", ""),
+    "ollama_root": ollama_root(config.base_url),
+    "chat_model": config.model,
+    "embedding_model": config.embedding_model,
+    "lease_dir": str(lease_dir()),
+}
+for key, value in values.items():
+    print(key + "=" + shlex.quote(value.rstrip("/")))
+' 2> /dev/null)
+fi
+if [ -n "$settings" ]; then
+    # Shell-quoted assignments printed by the code above.
+    eval "$settings"
+fi
+
+# Every file deploy/ and docs/deploy.md install outside the checkout.
+copies=(
+    "src/ezra/gpu/gpu_lease.py:/usr/local/bin/gpu-lease"
+    "deploy/bin/lab-shim:/usr/local/bin/lab-shim"
+    "deploy/bin/lab-setup:/usr/local/bin/lab-setup"
+    "deploy/bin/lab-adduser:/usr/local/sbin/lab-adduser"
+    "deploy/bin/lab-check:/usr/local/sbin/lab-check"
+    "deploy/systemd/lab-status.service:/etc/systemd/system/lab-status.service"
+    "deploy/systemd/lab-storage.service:/etc/systemd/system/lab-storage.service"
+    "deploy/systemd/lab-storage.timer:/etc/systemd/system/lab-storage.timer"
+    "deploy/tmpfiles.d/gpu-leases.conf:/etc/tmpfiles.d/gpu-leases.conf"
+    "deploy/sysusers.d/labstatus.conf:/etc/sysusers.d/labstatus.conf"
+    "deploy/profile.d/lab-login.sh:/etc/profile.d/lab-login.sh"
+    "deploy/fish/lab-login.fish:/etc/fish/conf.d/lab-login.fish"
+)
+
+check_checkout() {
+    echo "checkout $repo"
+    local error
+    if ! error=$(git_repo rev-parse --git-dir 2>&1 > /dev/null); then
+        bad "git cannot use $repo: ${error%%$'\n'*}"
+        return
+    fi
+    if ! git_repo rev-parse --abbrev-ref '@{u}' > /dev/null 2>&1; then
+        bad "no upstream branch (detached HEAD or a local branch): git -C $repo checkout main"
+    elif [ "$fetch" = 0 ]; then
+        note "not fetched (--no-fetch)"
+    else
+        # Without BatchMode, ssh waits on the terminal for a host key or passphrase.
+        if ! error=$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND=${GIT_SSH_COMMAND:-ssh -o BatchMode=yes} \
+            timeout 20 git -C "$repo" fetch -q 2>&1); then
+            bad "git fetch failed: ${error%%$'\n'*}${error:+; }see Troubleshooting in docs/deploy.md, or use --no-fetch"
+        else
+            local ahead behind upstream
+            upstream=$(git_repo rev-parse --abbrev-ref '@{u}')
+            read -r ahead behind < <(git_repo rev-list --left-right --count "HEAD...@{u}")
+            if [ "$behind" = 0 ] && [ "$ahead" = 0 ]; then
+                ok "up to date with $upstream"
+            fi
+            if [ "$behind" != 0 ]; then
+                bad "$behind commit(s) behind $upstream: git -C $repo pull, then rerun"
+            fi
+            if [ "$ahead" != 0 ]; then
+                bad "$ahead local commit(s) not on $upstream: git -C $repo log '@{u}..'"
+            fi
+        fi
+    fi
+    note "HEAD $(git_repo log -1 --format='%h %s')"
+    if [ -n "$(git_repo status --porcelain --untracked-files=no)" ]; then
+        bad "local changes in the checkout: git -C $repo status"
+    fi
+    # When HEAD last moved (pull, checkout), from the reflog.
+    updated=$(git_repo log -g -1 --date=unix --format=%gd 2> /dev/null | tr -dc 0-9)
+}
+
+check_deployment() {
+    updated=""
+    check_checkout
+
+    echo "virtual environment"
+    if [ -z "$settings" ]; then
+        bad "$python cannot run Ezra; reinstall it as in step 1 of docs/deploy.md"
+    fi
+    if ! command -v uv > /dev/null; then
+        bad "uv not found"
+    elif ! uv sync --help 2> /dev/null | grep -q -- "--check"; then
+        note "this uv cannot check the environment (uv sync --check); update uv"
+    elif (cd "$repo" && UV_PYTHON_INSTALL_DIR=/opt/uv/python uv sync --check --frozen --no-dev --quiet 2> /dev/null); then
+        ok "matches uv.lock"
+    else
+        bad "outdated: cd $repo && sudo env UV_PYTHON_INSTALL_DIR=/opt/uv/python uv sync --frozen --no-dev"
+    fi
+
+    echo "installed copies"
+    local pair source target name
+    for pair in "${copies[@]}"; do
+        source=${pair%%:*}
+        target=${pair#*:}
+        if ! [ -e "$target" ]; then
+            bad "missing $target (from $source)"
+        # The units name /opt/ezra; a checkout elsewhere is installed with its own path.
+        elif sed "s|/opt/ezra|$repo|g" "$repo/$source" | cmp -s - "$target"; then
+            ok "$target"
+        else
+            bad "differs $target: reinstall $source (see docs/deploy.md)"
+        fi
+    done
+    for name in uv python python3; do
+        if [ "$(readlink -f "/usr/local/bin/$name")" = /usr/local/bin/lab-shim ]; then
+            ok "/usr/local/bin/$name -> lab-shim"
+        else
+            bad "/usr/local/bin/$name is not a link to lab-shim"
+        fi
+    done
+    if ! [ -x /usr/local/bin/ezra ]; then
+        bad "/usr/local/bin/ezra is missing or points to nothing; see step 1 in docs/deploy.md"
+    elif [ "$(readlink -f /usr/local/bin/ezra)" = "$(readlink -f "$repo/.venv/bin/ezra")" ]; then
+        ok "/usr/local/bin/ezra -> $repo/.venv/bin/ezra"
+    else
+        bad "/usr/local/bin/ezra is not a link to $repo/.venv/bin/ezra"
+    fi
+
+    echo "services"
+    local unit started started_epoch
+    for unit in lab-status.service lab-storage.timer; do
+        if systemctl is-active --quiet "$unit"; then
+            ok "$unit active"
+        else
+            bad "$unit is $(systemctl is-active "$unit" 2> /dev/null)"
+        fi
+    done
+    for unit in lab-status.service lab-storage.service lab-storage.timer; do
+        if [ "$(systemctl show -p NeedDaemonReload --value "$unit")" = yes ]; then
+            bad "$unit changed on disk: systemctl daemon-reload"
+        fi
+    done
+    started=$(systemctl show -p ActiveEnterTimestamp --value lab-status.service)
+    started_epoch=$(date -d "$started" +%s 2> /dev/null || echo 0)
+    if ! systemctl is-active --quiet lab-status.service; then
+        : # Already reported above.
+    elif [ -z "$updated" ]; then
+        note "no reflog entry, cannot tell when the checkout was last updated"
+    elif [ "$started_epoch" -ge "$updated" ]; then
+        ok "lab-status started after the last update ($started)"
+    else
+        bad "lab-status runs code from before the last update: systemctl restart lab-status"
+    fi
+
+    echo "lease directory"
+    if [ "$(stat -c '%a %U' "$lease_dir" 2> /dev/null)" = "1777 labstatus" ]; then
+        ok "$lease_dir (1777, labstatus)"
+    else
+        bad "$lease_dir is not mode 1777 owned by labstatus: systemd-tmpfiles --create"
+    fi
+    if [ -e "$lease_dir/.admission.lock" ]; then
+        ok "$lease_dir/.admission.lock"
+    else
+        bad "missing $lease_dir/.admission.lock: systemd-tmpfiles --create"
+    fi
+
+    echo "settings and data"
+    local lab_env=${LAB_ENV_FILE:-/etc/lab/lab.env} db=/var/lib/labstatus/history.db result
+    if [ -r "$lab_env" ]; then
+        ok "$lab_env"
+    else
+        bad "missing $lab_env"
+    fi
+    if [ -e "$db" ] && [ -n "$settings" ]; then
+        # Rows stored before reservations rejected NaN times; they break the page.
+        result=$(ezra_python '
+import sqlite3, sys
+try:
+    db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+    rows = db.execute("SELECT id FROM reservations WHERE start IS NULL OR \"end\" IS NULL")
+    print("broken", *(row[0] for row in rows))
+except sqlite3.Error as e:
+    print("error", e)
+' "$db" 2>&1)
+        case "$result" in
+            broken) ok "reservations have valid times" ;;
+            "broken "*) bad "reservation(s) without a time:${result#broken}; remove each with: sudo -u labstatus $repo/.venv/bin/lab-status reservations --remove <id>" ;;
+            *) bad "cannot read $db: ${result#error }" ;;
+        esac
+    fi
+}
+
+check_health() {
+    echo "GPU"
+    local gpu
+    gpu=$(timeout 10 nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader 2> /dev/null | head -1)
+    if [ -n "$gpu" ]; then
+        ok "$gpu"
+    else
+        bad "nvidia-smi fails: the driver is not loaded or the GPU is missing"
+    fi
+
+    if [ -z "$settings" ]; then
+        echo "Ezra settings"
+        bad "$python cannot run Ezra, so the remaining checks are skipped; see step 1 in docs/deploy.md"
+        return
+    fi
+
+    echo "Ollama"
+    local missing model
+    # "down", or the names of the configured models Ollama does not have.
+    missing=$(ezra_python '
+import sys
+from ezra.gpu.gpu_lease import ollama_request
+try:
+    names = {m["name"] for m in ollama_request(sys.argv[1], "/api/tags").get("models", [])}
+except (OSError, ValueError):
+    print("down")
+    sys.exit()
+# Ollama resolves a name without a tag to :latest.
+for model in sys.argv[2:]:
+    if model not in names and f"{model}:latest" not in names:
+        print(model)
+' "$ollama_root" "$chat_model" "$embedding_model" 2> /dev/null || echo down)
+    if [ "$missing" = down ]; then
+        bad "no answer at $ollama_root: systemctl status ollama"
+    else
+        ok "answers at $ollama_root"
+        for model in "$chat_model" "$embedding_model"; do
+            if grep -qxF "$model" <<< "$missing"; then
+                bad "model $model is missing (see step 3 in docs/deploy.md)"
+            else
+                ok "model $model"
+            fi
+        done
+    fi
+
+    echo "lab-status"
+    local status state
+    # The body, then the HTTP code on its own line; 503 means no snapshot yet.
+    status=$([ -n "$status_url" ] && curl -sS -m 5 -w '\n%{http_code}' "$status_url/api/status" 2> /dev/null)
+    if [ -z "$status_url" ]; then
+        bad "no STATUS_URL, or LAB_HOST and STATUS_PORT, in lab.env"
+    elif [[ "$status" != *$'\n'200 && "$status" != *$'\n'503 ]]; then
+        bad "status page $status_url does not answer: journalctl -u lab-status"
+    else
+        status=${status%$'\n'*}
+        # "<age in seconds> <gpu seen: 1 or 0>", or "collecting".
+        state=$(ezra_python '
+import json, sys, time
+data = json.load(sys.stdin)
+if "time" not in data:
+    print("collecting")
+else:
+    print(int(time.time() - data["time"]), 1 if data.get("gpu") else 0)
+' <<< "$status" 2> /dev/null || echo "?")
+        case "$state" in
+            collecting)
+                bad "lab-status has no snapshot yet; check again in a few seconds"
+                ;;
+            *" 1")
+                if [ "${state% *}" -le 60 ]; then
+                    ok "status page $status_url, snapshot ${state% *} s old"
+                else
+                    bad "the newest snapshot is ${state% *} s old, so the monitor is stuck: journalctl -u lab-status"
+                fi
+                ;;
+            *" 0")
+                bad "lab-status sees no GPU (nvidia-smi inside the service fails)"
+                ;;
+            *)
+                bad "unexpected /api/status answer from $status_url"
+                ;;
+        esac
+    fi
+
+    echo "Gitea and W&B"
+    local name url code
+    for name in Gitea W\&B; do
+        url=$gitea_url
+        [ "$name" = Gitea ] || url=$wandb_url
+        if [ -z "$url" ]; then
+            note "$name: no address in lab.env"
+            continue
+        fi
+        # Any HTTP answer below 500 means the server is up (W&B redirects to a login).
+        code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$url/" 2> /dev/null || true)
+        if [ "${code:-000}" != 000 ] && [ "$code" -lt 500 ]; then
+            ok "$name $url ($code)"
+        else
+            bad "$name $url does not answer (${code:-000}): docker ps"
+        fi
+    done
+
+    echo "storage"
+    local result file=/var/lib/labstatus/storage.json age path used
+    result=$(systemctl show -p Result --value lab-storage.service 2> /dev/null)
+    # systemctl reports Result=success for units that do not exist.
+    if [ "$(systemctl show -p LoadState --value lab-storage.service 2> /dev/null)" != loaded ]; then
+        bad "lab-storage.service is not installed (see step 5 in docs/deploy.md)"
+    elif [ "$result" = success ]; then
+        ok "last lab-storage run succeeded"
+    else
+        bad "last lab-storage run: ${result:-unknown}; journalctl -u lab-storage"
+    fi
+    if [ -e "$file" ]; then
+        age=$(($(date +%s) - $(stat -c %Y "$file")))
+        if [ "$age" -le 1800 ]; then
+            ok "$file updated $((age / 60)) min ago"
+        else
+            bad "$file is $((age / 60)) min old; the timer runs every 10 min: systemctl status lab-storage.timer"
+        fi
+    else
+        bad "missing $file: systemctl start lab-storage"
+    fi
+    for path in / /home /opt/lab_data; do
+        [ -d "$path" ] || continue
+        used=$(df --output=pcent "$path" 2> /dev/null | tail -1 | tr -dc 0-9)
+        if [ -z "$used" ]; then
+            bad "cannot read disk usage of $path"
+        elif [ "$used" -lt 90 ]; then
+            ok "$path $used% used"
+        else
+            bad "$path is $used% full"
+        fi
+    done
+
+    echo "knowledge index"
+    # Ezra's own test for a usable index: "ok <index>", "unset", or a problem.
+    result=$(ezra_python '
+import json
+from ezra import labenv
+labenv.apply_defaults()
+from ezra.knowledge import KnowledgeBase, default_index_path, knowledge_paths
+from ezra.llm import LLMClient
+paths, index = knowledge_paths(), default_index_path()
+missing = [str(p) for p in paths if not p.exists()]
+if not paths:
+    print("unset")
+elif missing:
+    print("bad", "missing docs:", ", ".join(missing))
+else:
+    try:
+        data = json.loads(index.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    reason = (
+        "missing or unreadable" if data is None
+        else KnowledgeBase(LLMClient(), paths, index).stale_reason(data)
+    )
+    print(f"bad {index}: {reason}; as user, run ezra --index" if reason else f"ok {index}")
+' 2>&1 | tail -1)
+    case "$result" in
+        unset) note "EZRA_KNOWLEDGE_PATHS is not set, so Ezra has no lab docs" ;;
+        "ok "*) ok "${result#ok } is current" ;;
+        "bad "*) bad "${result#bad }" ;;
+        *) bad "cannot check the knowledge index: $result" ;;
+    esac
+}
+
+if [ "$deployment" = 1 ]; then
+    check_deployment
+fi
+check_health
+
+echo
+if [ "$problems" = 0 ]; then
+    if [ "$deployment" = 1 ]; then
+        echo "Everything matches $repo and works."
+    else
+        echo "Everything works."
+    fi
+else
+    echo "$problems problem(s) above."
+fi
+[ "$problems" = 0 ]

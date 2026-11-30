@@ -130,6 +130,19 @@ class KnowledgeBase:
         files = {str(p): p.stat().st_mtime for p in iter_documents(self.paths)}
         return {"files": files, "lab_env": labenv.digest(labenv.load())}
 
+    def stale_reason(self, data: dict) -> Optional[str]:
+        """Why a saved index must be rebuilt, or None when it can be used."""
+        if data.get("version") != INDEX_VERSION:
+            return "it was built by another Ezra version"
+        if data.get("embedding_model") != self.model:
+            return f"it was built with {data.get('embedding_model')}, not {self.model}"
+        if data.get("fingerprint") != self.fingerprint():
+            return "the docs or lab.env changed after it was built"
+        # An index without vectors is rebuilt so it upgrades once embeddings work.
+        if not data.get("vectors"):
+            return "it has no embeddings"
+        return None
+
     def ensure_loaded(self) -> None:
         if self._bm25 is None:
             if not self._load():
@@ -141,13 +154,7 @@ class KnowledgeBase:
             data = json.loads(self.index_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return False
-        # An index without vectors is rebuilt so it upgrades once embeddings work.
-        if (
-            data.get("version") != INDEX_VERSION
-            or data.get("embedding_model") != self.model
-            or data.get("fingerprint") != self.fingerprint()
-            or not data.get("vectors")
-        ):
+        if self.stale_reason(data):
             return False
         self.chunks = [Chunk(**c) for c in data["chunks"]]
         self.vectors = data.get("vectors")

@@ -41,7 +41,41 @@ Check that a normal member can run it:
 sudo -u <some-member> /opt/ezra/.venv/bin/python -c "import ezra; print('ok')"
 ```
 
-To update later: `cd /opt/ezra && sudo git pull && sudo env UV_PYTHON_INSTALL_DIR=/opt/uv/python uv sync --frozen --no-dev`, then `sudo systemctl restart lab-status`. `git pull` does not touch the copies installed outside `/opt/ezra`, so reinstall the ones that changed (`git diff --stat ORIG_HEAD` lists them): `src/ezra/gpu/gpu_lease.py` to `/usr/local/bin/gpu-lease`, which job containers also mount, and `deploy/bin/lab-shim`, `lab-setup` and `lab-adduser` as in steps 4 and 8.
+To update later:
+
+```shell
+cd /opt/ezra
+sudo git pull
+sudo env UV_PYTHON_INSTALL_DIR=/opt/uv/python uv sync --frozen --no-dev
+sudo systemctl restart lab-status
+sudo lab-check
+```
+
+`git pull` does not touch the copies installed outside `/opt/ezra`, so reinstall the ones that changed (`git diff --stat ORIG_HEAD` lists them): `src/ezra/gpu/gpu_lease.py` to `/usr/local/bin/gpu-lease`, which job containers also mount, `deploy/bin/lab-shim`, `lab-setup` and `lab-adduser` as in steps 4 and 8, and `lab-check` as below.
+
+`lab-check` first compares the system with the checkout: every installed copy, the `uv`/`python`/`ezra` links, whether the checkout is behind or ahead of its remote (`--no-fetch` skips that), whether the environment matches `uv.lock`, whether `lab-status` was restarted after the last update, the lease directory, and reservations left without a time. Then it checks that things work: `nvidia-smi`, Ollama and the `ezra` and embedding models, a lab-status snapshot younger than a minute that includes the GPU, Gitea and W&B answering, the last storage scan, disk usage below 90%, and whether Ezra would use the knowledge index as it is. Settings come from Ezra's own code, so they follow the same rules: the caller's environment first, then `lab.env`. `lab-check --health` runs only the second part, needs no root and does not fetch, so it also suits a quick look when something seems wrong. It exits 1 when something needs attention. Install it once the deployment is complete (before that it reports the later steps as missing): `sudo install -m 755 deploy/bin/lab-check /usr/local/sbin/lab-check`.
+
+What `lab-check` does not cover, and how to check it by hand:
+
+- **The Actions runner.** Its container name differs between machines, so `lab-check` leaves it out. The container must be `Up`, its log must not repeat connection errors, and Gitea's runner page must list it as idle or active rather than offline:
+
+  ```shell
+  sudo docker ps --filter name=runner --format '{{.Names}}  {{.Status}}'
+  sudo docker logs --tail 20 gitea-runner-1
+  ```
+
+  The runner page is `<GITEA_URL>/-/admin/actions/runners`, also linked under 相關連結 on the status page. Rerunning a job in `user708/deploy-test` checks the whole path, including the mounts from step 6.
+
+- **Ezra answering.** That loads the model onto the GPU, so do it only when no experiment holds a lease. As a member, from any directory:
+
+  ```shell
+  ezra -p "目前 GPU 的使用狀況如何？"    # calls gpu_status; the answer includes the status page address
+  ezra -p "<a question the lab docs answer>"   # calls search_lab_docs and quotes the docs
+  ```
+
+  If the model cannot load, Ezra says which leases hold the GPU instead. `/status` in an interactive `ezra` shows the same summary without the model. For a full check, run the evaluations in step 9.
+
+- **Taking a GPU lease.** `lab-check` only checks the lease directory. The member check at the end of step 4 (`GPU=1G python /tmp/t.py`) takes a real lease and must list it.
 
 ## 2. Lab settings: /etc/lab/lab.env
 
@@ -369,15 +403,16 @@ It asks 32 fixed questions against the lab docs in `EZRA_KNOWLEDGE_PATHS` (read 
 
 ## Troubleshooting
 
-| Symptom                                 | Cause and fix                                                                                                                                             |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ezra says it cannot load its model      | Experiments hold the GPU; it prints who. Wait, or check the status page. Ezra does not fall back to the CPU.                                              |
-| `gpu-lease` refuses with exit 75        | Not enough unreserved memory, or memory did not free up within `--wait` (something without a lease is using the GPU; the status page lists it as 未登記). |
-| `Permission denied: .admission.lock`    | The lock was created by another user before tmpfiles ran; `sudo systemd-tmpfiles --create` recreates it owned by `labstatus`.                             |
-| Leases show the wrong time in job logs  | The runner options lack `-v /etc/localtime:/etc/localtime:ro`.                                                                                            |
-| Members cannot run `/opt/ezra`          | Python was installed under `/root`; rerun `uv sync` with `UV_PYTHON_INSTALL_DIR=/opt/uv/python`.                                                          |
-| The wrapper is not used                 | `which -a uv`: a `uv` in `~/.local/bin` comes first.                                                                                                      |
-| W&B runs missing from Actions jobs      | `WANDB_API_KEY` secret or `WANDB_BASE_URL` variable missing (the run logs offline and says which), or ufw blocks containers from port 8080.               |
-| `gpu-lease: command not found` in a job | The runner config's `valid_volumes` does not list the mounted paths, or the runner was not restarted.                                                     |
-| `running without a GPU lease`           | `gpu-lease` or `/run/gpu-leases` is missing on the host; see step 4.                                                                                      |
-| `cannot stat 'deploy/...'`              | Not in `/opt/ezra`, or the clone predates the commit that added the file: push from the laptop, `git pull`.                                               |
+| Symptom                                 | Cause and fix                                                                                                                                                                                                                                                                           |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ezra says it cannot load its model      | Experiments hold the GPU; it prints who. Wait, or check the status page. Ezra does not fall back to the CPU.                                                                                                                                                                            |
+| `gpu-lease` refuses with exit 75        | Not enough unreserved memory, or memory did not free up within `--wait` (something without a lease is using the GPU; the status page lists it as 未登記).                                                                                                                               |
+| `Permission denied: .admission.lock`    | The lock was created by another user before tmpfiles ran; `sudo systemd-tmpfiles --create` recreates it owned by `labstatus`.                                                                                                                                                           |
+| Leases show the wrong time in job logs  | The runner options lack `-v /etc/localtime:/etc/localtime:ro`.                                                                                                                                                                                                                          |
+| Members cannot run `/opt/ezra`          | Python was installed under `/root`; rerun `uv sync` with `UV_PYTHON_INSTALL_DIR=/opt/uv/python`.                                                                                                                                                                                        |
+| The wrapper is not used                 | `which -a uv`: a `uv` in `~/.local/bin` comes first.                                                                                                                                                                                                                                    |
+| W&B runs missing from Actions jobs      | `WANDB_API_KEY` secret or `WANDB_BASE_URL` variable missing (the run logs offline and says which), or ufw blocks containers from port 8080.                                                                                                                                             |
+| `gpu-lease: command not found` in a job | The runner config's `valid_volumes` does not list the mounted paths, or the runner was not restarted.                                                                                                                                                                                   |
+| `running without a GPU lease`           | `gpu-lease` or `/run/gpu-leases` is missing on the host; see step 4.                                                                                                                                                                                                                    |
+| `cannot stat 'deploy/...'`              | Not in `/opt/ezra`, or the clone predates the commit that added the file: push from the laptop, `git pull`.                                                                                                                                                                             |
+| `lab-check`: `git fetch failed`         | `lab-check` fetches as root. No route to GitHub, or the repository is private and was cloned over SSH: `sudo` does not pass your SSH agent and root has no key. Use `sudo --preserve-env=SSH_AUTH_SOCK lab-check`, or pull the way you normally do and run `sudo lab-check --no-fetch`. |
