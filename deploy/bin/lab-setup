@@ -24,8 +24,9 @@ if [ -r "$lab_env" ]; then
     # shellcheck disable=SC1090
     . "$lab_env"
 fi
-status_url=""
-if [ -n "${LAB_HOST:-}" ] && [ -n "${STATUS_PORT:-}" ]; then
+status_url=${STATUS_URL:-}
+status_url=${status_url%/}
+if [ -z "$status_url" ] && [ -n "${LAB_HOST:-}" ] && [ -n "${STATUS_PORT:-}" ]; then
     status_url="http://$LAB_HOST:$STATUS_PORT"
 fi
 
@@ -136,7 +137,7 @@ check() {
     if [ -n "$status_url" ] && curl -fsS -m 3 -o /dev/null "$status_url/api/status" 2> /dev/null; then
         ok "資源狀態頁面 $status_url"
     else
-        bad "資源狀態頁面 ${status_url:-（lab.env 沒有 LAB_HOST）} 沒有回應"
+        bad "資源狀態頁面 ${status_url:-（lab.env 沒有 STATUS_URL 或 LAB_HOST）} 沒有回應"
     fi
 }
 

@@ -100,6 +100,10 @@ def split_text(text: str, limit: int = MAX_CHUNK_CHARS) -> List[str]:
     pieces: List[str] = []
     current = ""
     for paragraph in re.split(r"\n\s*\n", text):
+        if len(paragraph) > limit and current:
+            # Keep the text before an oversized paragraph ahead of its slices.
+            pieces.append(current)
+            current = ""
         while len(paragraph) > limit:
             pieces.append(paragraph[:limit])
             paragraph = paragraph[limit:]

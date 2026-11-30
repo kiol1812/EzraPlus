@@ -250,7 +250,7 @@ def parse_links(
     items = []
     for entry in filter(None, (part.strip() for part in value.split(","))):
         label, _, target = (
-            entry.rpartition("=") if "=" in entry.split("/")[0] else ("", "", entry)
+            entry.partition("=") if "=" in entry.split("/")[0] else ("", "", entry)
         )
         if target.startswith(("http://", "https://")):
             url = target
