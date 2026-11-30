@@ -33,9 +33,11 @@ DEFAULT_WAIT = 120
 POLL_SECONDS = 2
 # EX_TEMPFAIL: the GPU is busy now, try again later.
 EXIT_BUSY = 75
-# Terminal control (ESC, C1) and bidi characters; tabs and newlines are kept.
+# Terminal control (ESC, C1), bidi, invisible and line-separator characters;
+# tabs and newlines are kept.
 CONTROL = re.compile(
-    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]"
+    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u2028\u2029"
+    r"\u202a-\u202e\u2060-\u2069\ufeff]"
 )
 MIB = 1024 * 1024
 SIZE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([gm]i?b?)?\s*$", re.IGNORECASE)

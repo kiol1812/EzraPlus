@@ -66,8 +66,6 @@ class Permissions:
         """Keep rules for the session, or also save them to the project settings."""
         if choice is Choice.PROJECT:
             self.settings.allow.extend(rules)
-            return save_project_rules(
-                self.root, rules, trust=not self.settings.untrusted
-            )
+            return save_project_rules(self.root, rules, self.settings)
         self.session.extend(rules)
         return None

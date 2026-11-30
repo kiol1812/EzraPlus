@@ -6,8 +6,9 @@ import re
 import shlex
 import subprocess
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .tools import ToolKind
 from .tools.files import resolve
@@ -64,27 +65,50 @@ def words(text: str) -> List[str]:
         return text.split()
 
 
-def simple_commands(command: str, depth: int = 0) -> List[str]:
-    """Every command a deny rule should see, normalised: chained, substituted and
-    `bash -c` commands separately, without sudo/env/VAR= prefixes, the program
-    without its directory, and single spaces between words.
+def program(token: str) -> str:
+    return token.rsplit("/", 1)[-1]
+
+
+def is_wrapper(token: str) -> bool:
+    return program(token) in COMMAND_WRAPPERS or bool(ASSIGNMENT.match(token))
+
+
+def shell_script(tokens: List[str]) -> Optional[str]:
+    """The script of `bash -c '...'`, also with grouped flags such as -lc or -ec."""
+    flags = False
+    for token in tokens[1:]:
+        if token.startswith("-") and not token.startswith("--"):
+            flags = flags or "c" in token[1:]
+        elif flags:
+            return token
+        else:
+            return None
+    return None
+
+
+@lru_cache(maxsize=256)
+def simple_commands(command: str, depth: int = 0) -> Tuple[str, ...]:
+    """Every command a deny rule should see: each chained, substituted and
+    `bash -c` command, as written (with single spaces) and with the program's
+    directory removed. After sudo/env/VAR= and similar prefixes, every later word
+    is also tried as the start of the command, since their options take values.
 
     Best effort: it does not understand long options, aliases or scripts.
     """
-    found = []
+    found: List[str] = []
     for segment in DENY_SEPARATORS.split(command):
         tokens = words(segment)
-        while tokens and (tokens[0] in COMMAND_WRAPPERS or ASSIGNMENT.match(tokens[0])):
-            tokens = tokens[1:]
-            while tokens and tokens[0].startswith("-"):
-                tokens = tokens[1:]
         if not tokens:
             continue
-        tokens[0] = tokens[0].rsplit("/", 1)[-1]
-        if tokens[0] in SHELLS and "-c" in tokens[1:-1] and depth < 3:
-            found += simple_commands(tokens[tokens.index("-c") + 1], depth + 1)
-        found.append(" ".join(tokens))
-    return found
+        starts = range(len(tokens)) if is_wrapper(tokens[0]) else range(1)
+        for start in starts:
+            rest = tokens[start:]
+            found.append(" ".join(rest))
+            found.append(" ".join([program(rest[0]), *rest[1:]]))
+            script = shell_script(rest) if program(rest[0]) in SHELLS else None
+            if script and depth < 3:
+                found += simple_commands(script, depth + 1)
+    return tuple(dict.fromkeys(found))
 
 
 def short_flags(tokens: List[str]) -> set:
@@ -111,26 +135,38 @@ def flags_match(prefix: str, command: str) -> bool:
     )
 
 
+def spec_forms(spec: str) -> Tuple[str, ...]:
+    """A deny spec as written (with single spaces) and with its program's
+    directory removed, to compare with the forms simple_commands produces."""
+    tokens = words(spec)
+    if not tokens:
+        return (spec,)
+    return tuple(
+        dict.fromkeys([" ".join(tokens), " ".join([program(tokens[0]), *tokens[1:]])])
+    )
+
+
 def command_matches(spec: str, command: str, deny: bool) -> bool:
     command = command.strip()
+    prefix_rule = spec.endswith(":*")
     if deny:
         candidates = simple_commands(command)
-        spec = " ".join(words(spec[:-2])) + ":*" if spec.endswith(":*") else spec
-        spec = spec if spec.endswith(":*") else " ".join(words(spec))
-    elif spec.endswith(":*") and SHELL_METACHARACTERS.search(command):
+        specs = spec_forms(spec[:-2] if prefix_rule else spec)
+    elif prefix_rule and SHELL_METACHARACTERS.search(command):
         return False
     else:
-        candidates = [command]
+        candidates = (command,)
+        specs = (spec[:-2].strip() if prefix_rule else spec,)
 
-    if spec.endswith(":*"):
-        prefix = spec[:-2].strip()
+    if prefix_rule:
         return any(
             c == prefix
             or c.startswith(prefix + " ")
             or (deny and flags_match(prefix, c))
+            for prefix in specs
             for c in candidates
         )
-    return spec in candidates
+    return any(s in candidates for s in specs)
 
 
 def path_matches(spec: str, path: Any, root: Path) -> bool:
@@ -181,24 +217,30 @@ class Settings:
     # Allow rules from a project settings file the user has not trusted yet.
     untrusted: List[Rule] = field(default_factory=list)
     untrusted_source: Optional[Path] = None
+    # Hash of the project settings file as read, so trust covers what was shown.
+    project_fingerprint: Optional[str] = None
 
     def trust_project(self) -> None:
         """Accept the project's allow rules now and in later sessions."""
-        if self.untrusted_source is not None:
-            remember_trust(self.untrusted_source)
+        if self.untrusted_source is not None and self.project_fingerprint:
+            remember_trust(self.untrusted_source, self.project_fingerprint)
         self.allow.extend(self.untrusted)
         self.untrusted, self.untrusted_source = [], None
 
 
-def read_json(path: Path) -> Dict[str, Any]:
-    data = json.loads(path.read_text(encoding="utf-8"))
+def parse_json(raw: bytes) -> Dict[str, Any]:
+    data = json.loads(raw.decode("utf-8"))
     if not isinstance(data, dict):
         raise ValueError("top level must be a JSON object")
     return data
 
 
-def fingerprint(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def read_json(path: Path) -> Dict[str, Any]:
+    return parse_json(path.read_bytes())
+
+
+def digest(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
 
 
 def read_trust() -> Dict[str, str]:
@@ -209,13 +251,9 @@ def read_trust() -> Dict[str, str]:
     return {k: v for k, v in data.items() if isinstance(v, str)}
 
 
-def is_trusted(path: Path) -> bool:
-    return read_trust().get(str(path.resolve())) == fingerprint(path)
-
-
-def remember_trust(path: Path) -> None:
+def remember_trust(path: Path, fingerprint: str) -> None:
     trust = read_trust()
-    trust[str(path.resolve())] = fingerprint(path)
+    trust[str(path.resolve())] = fingerprint
     trust_path().parent.mkdir(parents=True, exist_ok=True)
     trust_path().write_text(json.dumps(trust, indent=2) + "\n", encoding="utf-8")
 
@@ -229,13 +267,20 @@ def load_settings(root: Path) -> Settings:
         if not path.exists():
             continue
         try:
-            permissions = read_json(path).get("permissions", {})
+            # Parse and hash the same bytes, so a later rewrite is not trusted.
+            raw = path.read_bytes()
+            permissions = parse_json(raw).get("permissions", {})
             allow = [Rule.parse(text) for text in permissions.get("allow", [])]
             deny = [Rule.parse(text) for text in permissions.get("deny", [])]
-            trusted = path != project or not allow or is_trusted(path)
         except (OSError, ValueError, AttributeError, TypeError) as e:
             settings.errors.append(f"{path}: {e}")
             continue
+        trusted = path != project or not allow
+        if path == project:
+            settings.project_fingerprint = digest(raw)
+            trusted = trusted or (
+                read_trust().get(str(path.resolve())) == settings.project_fingerprint
+            )
         if trusted:
             settings.allow.extend(allow)
         else:
@@ -245,19 +290,22 @@ def load_settings(root: Path) -> Settings:
     return settings
 
 
-def save_project_rules(root: Path, rules: List[Rule], trust: bool = True) -> Path:
-    """Add allow rules the user chose; trust the file unless it already held
-    rules the user has not accepted."""
+def save_project_rules(root: Path, rules: List[Rule], settings: Settings) -> Path:
+    """Add allow rules the user chose. The result is trusted only when the file is
+    still what this session loaded and holds no rules the user has not accepted;
+    otherwise the next session asks about the whole file."""
     path = project_settings_path(root)
-    data = read_json(path) if path.exists() else {}
+    raw = path.read_bytes() if path.exists() else None
+    unchanged = (None if raw is None else digest(raw)) == settings.project_fingerprint
+    data = parse_json(raw) if raw is not None else {}
     allow = data.setdefault("permissions", {}).setdefault("allow", [])
     for rule in rules:
         if str(rule) not in allow:
             allow.append(str(rule))
+    written = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
-    if trust:
-        remember_trust(path)
+    path.write_bytes(written)
+    if unchanged and not settings.untrusted:
+        settings.project_fingerprint = digest(written)
+        remember_trust(path, settings.project_fingerprint)
     return path

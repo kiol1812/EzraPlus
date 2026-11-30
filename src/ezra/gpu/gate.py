@@ -75,14 +75,20 @@ def take_snapshot(root: str) -> Optional[Snapshot]:
 
 
 def explicit_mib(env_var: str) -> Optional[int]:
-    """The size set in env_var (MiB, or with a G/M unit), None when unset."""
+    """The size set in env_var (MiB, or with a G/M unit), None when unset.
+    Leave it unset, not 0, to have the size estimated."""
     value = os.getenv(env_var, "").strip()
     if not value:
         return None
     try:
-        return parse_size(value)
+        mib = parse_size(value)
     except ValueError as e:
         raise ValueError(f"{env_var}: {e}") from None
+    if mib < 1:
+        raise ValueError(
+            f"{env_var}: {value!r} is less than 1 MiB; unset it to estimate the size"
+        )
+    return mib
 
 
 class GpuGate:

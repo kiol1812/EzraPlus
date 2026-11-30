@@ -202,7 +202,7 @@ def ask_trust(settings: Settings, console: Console) -> None:
     if sys.stdin.isatty():
         try:
             answer = prompt("Trust these rules in this project? (y/N) ").strip()
-        except EOFError:
+        except (EOFError, KeyboardInterrupt):
             pass
     if answer.lower() in ("y", "yes"):
         settings.trust_project()
