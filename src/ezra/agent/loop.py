@@ -114,6 +114,12 @@ class Agent:
         return True
 
     def run(self, user_input: str, ui: AgentUI) -> None:
+        if self.gate:
+            notice = self.gate.reservation_notice(
+                self.llm.config.model, "EZRA_MODEL_VRAM_MIB"
+            )
+            if notice:
+                ui.on_notice(notice)
         self.messages.append({"role": "user", "content": user_input})
         schemas = [tool.schema() for tool in self.tools.values()]
         compact_failed = False

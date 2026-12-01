@@ -64,7 +64,8 @@ Open files in the directory without `O_CREAT` when they may already exist: `fs.p
 Let `total` and `used` come from `nvidia-smi`, `reserved` be the sum of `vram_mib` over live leases, and `ollama` the VRAM of models Ollama has loaded.
 
 - **An experiment is admitted** if `vram_mib <= total - reserved`. It then waits (default 120 s) until `total - used >= vram_mib`; Ollama models are unloaded to make room, by the writer when it runs on the host and by `lab-status` for job containers. If the memory does not free up, something without a lease is using the GPU, and the writer gives up.
-- **Ezra may load a model** of size `need` if it is already loaded, if there are no live leases, or if `need <= min(total - used, total - reserved - ollama)`. Otherwise it tells the user who holds the GPU. Its embedding model follows the same rule and falls back to keyword search.
+- **Ezra may load a model** of size `need` if it is already loaded, if there are no live leases, or if `need <= min(total - used, total - reserved - ollama)`. Otherwise it tells the user who holds the GPU. Its embedding model follows the same rule and falls back to keyword search. Ezra checks this before every step of a turn, so an experiment that takes the memory stops a conversation between steps; a running answer finishes first, because Ollama unloads a model only after its running requests.
+- **Reservations are not enforced.** At the start of a turn Ezra warns, once per reservation, when reservations starting within 30 minutes (or started without their owner's lease yet) would leave no room for its model: `need > total - reserved - booked`.
 
 Taking the minimum of reservations and actual usage covers both directions: an experiment that has not yet allocated its full reservation is still protected, and memory used without a lease is still counted. Experiments that skip the lease are not protected; `lab-status` records them as unregistered. A lease is not a hard limit either: `lab-status` records an experiment whose processes use more than 256 MiB over its `vram_mib`, once per lease, since others were admitted against that reservation.
 
@@ -80,7 +81,7 @@ gpu-lease status                              # GPU memory and live leases
 gpu-lease free                                # MiB a new experiment could use: min(total - used + ollama, total - reserved)
 ```
 
-It exits with the command's exit code (`128 + N` if the command was killed by signal N), or 75 if the GPU is busy. SIGTERM, which Gitea Actions sends when a job is cancelled, is forwarded to the command.
+It exits with the command's exit code (`128 + N` if the command was killed by signal N), or 75 if the GPU is busy. When the memory does not free up in time while Ollama still has a model loaded, it says so, since Ezra is then most likely finishing an answer. SIGTERM, which Gitea Actions sends when a job is cancelled, is forwarded to the command.
 
 In a workflow, wrap the training step:
 

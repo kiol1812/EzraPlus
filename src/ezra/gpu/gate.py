@@ -1,25 +1,30 @@
 import os
+import time
 import urllib.error
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
 from .gpu_lease import (
     MIB,
     GpuMemory,
     Lease,
     active_leases,
+    describe_reservation,
     gpu_memory,
     lease_dir,
     ollama_loaded,
     ollama_request,
     ollama_root,
     parse_size,
+    reservations,
 )
 
 # Weights on disk understate what a loaded model takes (KV cache, buffers).
 SIZE_FACTOR = 1.2
 SIZE_OVERHEAD_MIB = 512
 VRAM_VARIABLES = ("EZRA_MODEL_VRAM_MIB", "EZRA_EMBEDDING_VRAM_MIB")
+# Warn about reservations starting within this many seconds.
+RESERVATION_WARN_SECONDS = 1800
 
 
 class GpuBusy(Exception):
@@ -97,6 +102,7 @@ class GpuGate:
     def __init__(self, base_url: str, status_url: Optional[str] = None):
         self.root = ollama_root(base_url)
         self.status_url = status_url
+        self.warned: Set[int] = set()
 
     @classmethod
     def from_env(
@@ -142,6 +148,43 @@ class GpuGate:
         if self.status_url:
             reason += f" Resource status: {self.status_url}"
         return GpuBusy(reason, need, max(headroom, 0))
+
+    def reservation_notice(self, model: str, env_var: str) -> Optional[str]:
+        """A warning, once per reservation, when reservations starting soon would
+        leave no room for the model once they take their leases."""
+        snapshot = take_snapshot(self.root)
+        if snapshot is None:
+            return None
+        now = time.time()
+        holders = {lease.owner.lower() for lease in snapshot.leases}
+        # A reservation that has started and whose owner holds a lease is already
+        # counted in the leases.
+        coming = [
+            item
+            for item in reservations()
+            if item.get("start", 0) < now + RESERVATION_WARN_SECONDS
+            and not (
+                item.get("start", 0) <= now
+                and str(item.get("name", "")).lower() in holders
+            )
+        ]
+        new = [item for item in coming if item.get("id") not in self.warned]
+        if not new:
+            return None
+        need = self.required_mib(model, env_var) or snapshot.memory.total_mib
+        booked = sum(item.get("vram_mib", 0) for item in coming)
+        if need <= snapshot.memory.total_mib - snapshot.reserved_mib - booked:
+            return None
+        self.warned.update(item.get("id") for item in new)
+        who = "; ".join(describe_reservation(item) for item in new)
+        notice = (
+            f"The GPU is booked soon: {who}. Once that experiment starts, {model} "
+            "has to leave the GPU and this conversation stops, possibly in the "
+            "middle of a task; the history is kept for later."
+        )
+        if self.status_url:
+            notice += f" Resource status: {self.status_url}"
+        return notice
 
     def check(self, model: str, env_var: str) -> Optional[str]:
         """Return why the model cannot be loaded now, or None if it may run."""

@@ -379,9 +379,17 @@ def run(vram: Optional[str], wait: float, command: List[str]) -> int:
     try:
         if not wait_for_space(need, wait):
             free = (gpu_memory() or memory).free_mib
+            # Ollama finishes running requests before it unloads a model.
+            loaded = ollama_loaded(ollama_root())
+            cause = (
+                f"Ollama still has {', '.join(loaded)} loaded, probably because Ezra "
+                "is finishing an answer; try again in a minute or pass a longer --wait."
+                if loaded
+                else "something without a lease is using the GPU."
+            )
             print(
                 f"gpu-lease: waited {wait:.0f}s but only {free / 1024:.1f} GiB is free; "
-                "something without a lease is using the GPU.",
+                + printable(cause),
                 file=sys.stderr,
             )
             return EXIT_BUSY
