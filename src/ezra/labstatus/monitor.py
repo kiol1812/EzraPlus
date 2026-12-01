@@ -6,7 +6,7 @@ from typing import Dict, Optional, Set, Tuple
 from ezra.gpu.gpu_lease import admission_lock, lease_dir, ollama_unload, remove_stale
 
 from . import reservations
-from .collector import Collector, Process, Snapshot
+from .collector import Collector, LeaseInfo, Process, Snapshot
 from .store import Store
 
 TICK_SECONDS = 2
@@ -46,6 +46,7 @@ class Monitor:
         self.latest: Optional[Snapshot] = None
         self.leases: Dict[str, Tuple[str, float]] = {}
         self.seen: Set[Tuple[int, str]] = set()
+        self.over: Set[str] = set()
         self.last_sample = 0.0
         # Archive and prune on the first tick, then daily.
         self.last_prune = -float(PRUNE_SECONDS)
@@ -111,14 +112,17 @@ class Monitor:
         current = {lease.path: lease for lease in snapshot.leases}
         for path, lease in current.items():
             if path not in self.leases:
-                what = (
-                    f"actions {lease.job}"
-                    if lease.source == "actions"
-                    else short(lease.command)
-                )
                 self.store.add_event(
                     "lease_start",
-                    f"{lease.owner} 取得 GPU lease：{gib(lease.vram_mib)}（{what}）",
+                    f"{lease.owner} 取得 GPU lease：{gib(lease.vram_mib)}（{what(lease)}）",
+                )
+            # Report once per lease; others were admitted against its reservation.
+            if lease.over and path not in self.over:
+                self.over.add(path)
+                self.store.add_event(
+                    "over_lease",
+                    f"{lease.owner} 超用 GPU lease：保留 {gib(lease.vram_mib)}，"
+                    f"實際使用 {gib(lease.gpu_mib)}（{what(lease)}）",
                 )
         for path, (owner, started) in self.leases.items():
             if path not in current:
@@ -127,6 +131,7 @@ class Monitor:
                     f"{owner} 的 GPU lease 結束，持續時間：{duration(time.time() - started)}",
                 )
         self.leases = {p: (l.owner, l.started_at) for p, l in current.items()}
+        self.over &= set(current)
 
         for process in snapshot.gpu_processes + snapshot.heavy_processes:
             key = (process.pid, process.command)
@@ -139,6 +144,10 @@ class Monitor:
         # Remember a process while it exists, not only while it is in the top list,
         # so one whose CPU hovers around the threshold is reported once.
         self.seen = {key for key in self.seen if Path(f"/proc/{key[0]}").exists()}
+
+
+def what(lease: LeaseInfo) -> str:
+    return f"actions {lease.job}" if lease.source == "actions" else short(lease.command)
 
 
 def describe_unknown(process: Process) -> Tuple[str, str]:

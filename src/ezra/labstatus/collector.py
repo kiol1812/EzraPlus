@@ -14,6 +14,8 @@ from ezra.gpu.gpu_lease import Lease, ollama_loaded, read_leases
 HEAVY_CPU_PERCENT = 90.0
 HEAVY_RSS_MIB = 4096
 TOP_PROCESSES = 10
+# nvidia-smi counts the CUDA context too, so allow a little over the reservation.
+OVER_LEASE_SLACK_MIB = 256
 HOST_CONTAINER = re.compile(r"docker-([0-9a-f]{64})\.scope|/docker/([0-9a-f]{64})")
 CLOCK_TICKS = os.sysconf("SC_CLK_TCK")
 PAGE_MIB = os.sysconf("SC_PAGE_SIZE") / (1024 * 1024)
@@ -53,6 +55,8 @@ class LeaseInfo:
     container: str
     pid: int
     gpu_mib: int = 0
+    # Uses more VRAM than it reserved
+    over: bool = False
 
 
 @dataclass
@@ -298,6 +302,7 @@ class Collector:
             lease.gpu_mib = sum(
                 p.gpu_mib for p in gpu_processes if p.lease_path == lease.path
             )
+            lease.over = lease.gpu_mib > lease.vram_mib + OVER_LEASE_SLACK_MIB
 
         heavy = sorted(
             (

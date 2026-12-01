@@ -20,6 +20,10 @@ CREATE TABLE IF NOT EXISTS process_samples (
     gpu_mib INTEGER, cpu_percent REAL, rss_mib INTEGER
 );
 CREATE INDEX IF NOT EXISTS process_samples_ts ON process_samples (ts);
+CREATE TABLE IF NOT EXISTS lease_samples (
+    ts REAL, interval REAL, owner TEXT, vram_mib INTEGER
+);
+CREATE INDEX IF NOT EXISTS lease_samples_ts ON lease_samples (ts);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, kind TEXT, message TEXT
 );
@@ -90,6 +94,13 @@ class Store:
                     for p in snapshot.gpu_processes + snapshot.heavy_processes
                 ],
             )
+            self.db.executemany(
+                "INSERT INTO lease_samples VALUES (?,?,?,?)",
+                [
+                    (snapshot.time, interval, lease.owner, lease.vram_mib)
+                    for lease in snapshot.leases
+                ],
+            )
 
     def add_event(self, kind: str, message: str) -> None:
         with self.lock, self.db:
@@ -149,9 +160,17 @@ class Store:
             self.db.execute("DELETE FROM events WHERE ts < ?", (cutoff,))
 
     def usage(self, days: float) -> List[dict]:
-        """Per person and kind: GPU memory-time (GiB-hours) and time on the GPU."""
+        """Per person and kind: GPU memory-time (GiB-hours) and time on the GPU,
+        and for registered use the memory-time their leases reserved."""
         since = time.time() - days * 86400
         with self.lock:
+            reserved = self.db.execute(
+                """SELECT owner, SUM(vram_mib * interval) / 1024.0 / 3600 AS gib_hours
+                   FROM lease_samples WHERE ts >= ? GROUP BY owner""",
+                (since,),
+            ).fetchall()
+            # Sum each person's processes per sample first, so two processes
+            # running side by side count their time once and their memory together.
             rows = self.db.execute(
                 """SELECT who, kind,
                           SUM(gpu_mib * interval) / 1024.0 / 3600 AS gib_hours,
@@ -159,11 +178,33 @@ class Store:
                               AS gpu_hours,
                           SUM(cpu_percent / 100.0 * interval) / 3600.0 AS cpu_core_hours,
                           MAX(gpu_mib) AS peak_gpu_mib
-                   FROM process_samples WHERE ts >= ?
-                   GROUP BY who, kind ORDER BY gib_hours DESC""",
+                   FROM (SELECT ts, MAX(interval) AS interval, who, kind,
+                                SUM(gpu_mib) AS gpu_mib, SUM(cpu_percent) AS cpu_percent
+                         FROM process_samples WHERE ts >= ? GROUP BY ts, who, kind)
+                   GROUP BY who, kind""",
                 (since,),
             ).fetchall()
-        return [dict(row) for row in rows]
+        usage = {(row["who"], row["kind"]): dict(row) for row in rows}
+        for row in usage.values():
+            row["reserved_gib_hours"] = None
+        # A lease can hold memory before (or without) any process using the GPU.
+        for row in reserved:
+            usage.setdefault(
+                (row["owner"], "registered"),
+                {
+                    "who": row["owner"],
+                    "kind": "registered",
+                    "gib_hours": 0.0,
+                    "gpu_hours": 0.0,
+                    "cpu_core_hours": 0.0,
+                    "peak_gpu_mib": 0,
+                },
+            )["reserved_gib_hours"] = row["gib_hours"]
+        return sorted(
+            usage.values(),
+            key=lambda row: max(row["gib_hours"], row["reserved_gib_hours"] or 0),
+            reverse=True,
+        )
 
     def add_feedback(self, fields: Dict[str, str]) -> int:
         with self.lock, self.db:
@@ -252,6 +293,12 @@ class Store:
     def prune(self, days: float = RETENTION_DAYS) -> None:
         cutoff = time.time() - days * 86400
         with self.lock, self.db:
-            for table in ("samples", "process_samples", "events", "events_archive"):
+            for table in (
+                "samples",
+                "process_samples",
+                "lease_samples",
+                "events",
+                "events_archive",
+            ):
                 self.db.execute(f"DELETE FROM {table} WHERE ts < ?", (cutoff,))
             self.db.execute('DELETE FROM reservations WHERE "end" < ?', (cutoff,))

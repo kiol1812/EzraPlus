@@ -23,3 +23,15 @@ jobs:
         with:
           # 如果檢查失敗，自動在 Log 中顯示差異，方便開發者修復
           extra_args: --all-files --show-diff-on-failure
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Run tests
+        run: uv run --locked pytest

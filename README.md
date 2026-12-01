@@ -151,7 +151,7 @@ Without a terminal (for example Ezra's `run_shell`), the warning is printed and 
 
 - GPU memory, utilisation, temperature and power; host CPU, RAM and swap.
 - Live leases, every process using the GPU, and processes using at least about one CPU core or 4 GiB of RAM. Each process is **registered** (covered by a lease), **Ollama** (the agent's models), or **unregistered** (no lease; its reservation is unknown).
-- History charts, per-person usage for the last 7 days, and an event log (leases starting and ending, unregistered GPU or CPU use, Ollama models unloaded, stale leases removed), kept for 30 days in SQLite.
+- History charts, per-person usage for the last 7 days (memory-time used and, for leases, reserved), and an event log (leases starting and ending, leases using more VRAM than they reserved, unregistered GPU or CPU use, Ollama models unloaded, stale leases removed), kept for 30 days in SQLite.
 
 Ezra's `gpu_status` tool reads `/api/status` (falling back to `nvidia-smi` and the leases when the service is down), so members can simply ask Ezra who is on the GPU or whether a run fits; answers link to the page. Counting Ollama's memory as free for a new experiment matters here: Ezra's own model is loaded while it answers, and is unloaded when an experiment takes a lease.
 

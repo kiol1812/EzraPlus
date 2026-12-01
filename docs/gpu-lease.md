@@ -66,7 +66,7 @@ Let `total` and `used` come from `nvidia-smi`, `reserved` be the sum of `vram_mi
 - **An experiment is admitted** if `vram_mib <= total - reserved`. It then waits (default 120 s) until `total - used >= vram_mib`; Ollama models are unloaded to make room, by the writer when it runs on the host and by `lab-status` for job containers. If the memory does not free up, something without a lease is using the GPU, and the writer gives up.
 - **Ezra may load a model** of size `need` if it is already loaded, if there are no live leases, or if `need <= min(total - used, total - reserved - ollama)`. Otherwise it tells the user who holds the GPU. Its embedding model follows the same rule and falls back to keyword search.
 
-Taking the minimum of reservations and actual usage covers both directions: an experiment that has not yet allocated its full reservation is still protected, and memory used without a lease is still counted. Experiments that skip the lease are not protected; `lab-status` records them as unregistered.
+Taking the minimum of reservations and actual usage covers both directions: an experiment that has not yet allocated its full reservation is still protected, and memory used without a lease is still counted. Experiments that skip the lease are not protected; `lab-status` records them as unregistered. A lease is not a hard limit either: `lab-status` records an experiment whose processes use more than 256 MiB over its `vram_mib`, once per lease, since others were admitted against that reservation.
 
 ## Writer: `gpu-lease`
 

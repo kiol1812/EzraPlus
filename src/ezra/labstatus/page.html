@@ -219,7 +219,7 @@ function renderStatus(s) {
 
   table("leases", [["持有者"], ["來源"], ["工作 / 指令"], ["保留", "num"], ["實際使用", "num"], ["開始"], ["已執行", "num"]],
     s.leases.map((l) => [[l.owner], [l.source === "actions" ? "Gitea Actions" : "主機"], [command(l.job || l.command), "cmd"],
-      [gib(l.vram_mib), "num"], [gib(l.gpu_mib), "num"], [clock(l.started_at), "nowrap"], [elapsed(l.started_at), "num"]]),
+      [gib(l.vram_mib), "num"], [l.over ? el("span", { class: "warn" }, gib(l.gpu_mib)) : gib(l.gpu_mib), "num"], [clock(l.started_at), "nowrap"], [elapsed(l.started_at), "num"]]),
     "目前沒有 lease，GPU 沒有被保留。");
 
   const headers = [["PID", "num"], ["使用者"], ["類別"], ["指令"], ["GPU", "num"], ["保留", "num"], ["CPU", "num"], ["RAM", "num"]];
@@ -420,8 +420,9 @@ function renderHistory(rows) {
 }
 
 function renderUsage(rows) {
-  table("usage", [["使用者"], ["類別"], ["GPU 時數", "num"], ["記憶體·時", "num"], ["CPU 核·時", "num"], ["峰值", "num"]],
-    rows.map((r) => [[r.who], [kind(r.kind)], [r.gpu_hours.toFixed(1), "num"], [r.gib_hours.toFixed(1) + " GiB·h", "num"],
+  table("usage", [["使用者"], ["類別"], ["GPU 時數", "num"], ["使用 GiB·h", "num"], ["保留 GiB·h", "num"], ["CPU 核·時", "num"], ["峰值", "num"]],
+    rows.map((r) => [[r.who], [kind(r.kind)], [r.gpu_hours.toFixed(1), "num"], [r.gib_hours.toFixed(1), "num"],
+      [r.reserved_gib_hours == null ? "–" : r.reserved_gib_hours.toFixed(1), "num"],
       [r.cpu_core_hours.toFixed(1), "num"], [gib(r.peak_gpu_mib), "num"]]), "近 7 天沒有紀錄。");
 }
 
